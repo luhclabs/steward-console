@@ -1,0 +1,666 @@
+import { ApiError } from '../http'
+import type { ConsoleApi } from '../contract'
+import type {
+  BriefingContent,
+  ChatMessage,
+  ConnectorMetadata,
+  ConnectorMetadataInput,
+  ConnectorType,
+  ConnectorVisibleLayer,
+  CreateExpertInput,
+  CreateTaskInput,
+  CreateTaskResult,
+  ExpertDetail,
+  ExpertSummary,
+  ExtractConceptsResult,
+  GlossaryEntry,
+  SendMessageResult,
+  TaskDetail,
+  TaskSummary,
+  TaskTemplate,
+} from '@/types'
+import {
+  buildTaskDetail,
+  connectorFixtures,
+  createBriefingForExpert,
+  expertFixtures,
+  glossaryTermsByExpertId,
+  taskFixtures,
+  taskTemplateFixtures,
+} from './data'
+
+const experts = new Map<string, ExpertDetail>()
+for (const expert of expertFixtures) {
+  experts.set(expert.id, structuredClone(expert))
+}
+
+const tasks = new Map<string, TaskDetail>()
+for (const fixture of taskFixtures) {
+  const detail = buildTaskDetail(fixture)
+  tasks.set(detail.summary.id, detail)
+}
+
+const connectors = new Map<string, ConnectorMetadata>()
+for (const fixture of connectorFixtures) {
+  connectors.set(fixture.id, structuredClone(fixture))
+}
+
+const CONNECTOR_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/
+const CONNECTOR_TYPES: ConnectorType[] = ['collibra', 'mariadb', 'postgresql']
+const CONNECTOR_LAYERS: ConnectorVisibleLayer[] = ['schema', 'data']
+
+const replyDelay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+function findTask(taskId: string): TaskDetail {
+  const task = tasks.get(taskId)
+  if (!task) {
+    throw new ApiError(`Task "${taskId}" was not found.`, 404)
+  }
+  return task
+}
+
+function findExpert(expertId: string): ExpertDetail {
+  const expert = experts.get(expertId)
+  if (!expert) {
+    throw new ApiError(`Domain expert "${expertId}" was not found.`, 404)
+  }
+  return expert
+}
+
+function findConnector(connectorId: string): ConnectorMetadata {
+  const connector = connectors.get(connectorId)
+  if (!connector) {
+    throw new ApiError(`Connector "${connectorId}" was not found.`, 404)
+  }
+  return connector
+}
+
+function normalizeConnectorInput(input: ConnectorMetadataInput) {
+  const name = typeof input?.name === 'string' ? input.name.trim() : ''
+  const id = typeof input?.id === 'string' ? input.id.trim() : ''
+
+  if (!name) {
+    throw new ApiError('Connector name is required.', 400)
+  }
+  if (!CONNECTOR_TYPES.includes(input.type)) {
+    throw new ApiError('Unsupported connector type.', 400)
+  }
+  if (!CONNECTOR_LAYERS.includes(input.visibleLayer)) {
+    throw new ApiError('Unsupported visible layer.', 400)
+  }
+
+  return {
+    id,
+    name,
+    type: input.type,
+    visibleLayer: input.visibleLayer,
+    published: Boolean(input.published),
+  }
+}
+
+function toExpertSummary(expert: ExpertDetail): ExpertSummary {
+  return { id: expert.id, name: expert.name, description: expert.description }
+}
+
+let taskSequence = 0
+
+const ROUTING_STOP_WORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'that',
+  'this',
+  'from',
+  'have',
+  'need',
+  'want',
+  'help',
+  'about',
+  'into',
+  'your',
+  'please',
+  'task',
+  'expert',
+  'review',
+  'check',
+  'rule',
+  'rules',
+  'what',
+  'how',
+  'can',
+  'you',
+  'are',
+  'was',
+  'were',
+  'will',
+  'would',
+  'should',
+  'could',
+])
+
+function addNewExpert(name: string, expectation: string): ExpertDetail {
+  const id = createExpertId(name)
+  const expert: ExpertDetail = {
+    id,
+    name,
+    description: expectation,
+    expectation,
+    glossaryCount: 0,
+    linksCount: 0,
+    nodes: [],
+    edges: [],
+    glossary: [],
+  }
+  experts.set(id, expert)
+  return expert
+}
+
+function deriveExpertName(requirement: string): string {
+  const words = requirement.split(/[^A-Za-z0-9]+/).filter(Boolean)
+  const meaningful = words
+    .filter((word) => word.length > 1 && !ROUTING_STOP_WORDS.has(word.toLowerCase()))
+    .slice(0, 3)
+  if (meaningful.length > 0) {
+    return meaningful
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+      .join(' ')
+  }
+  const fallback = requirement.trim()
+  if (!fallback) return 'New Expert'
+  return fallback.length > 16 ? `${fallback.slice(0, 16)}…` : fallback
+}
+
+function routeExpertByRequirement(requirement: string): ExpertDetail {
+  const tokens = requirement
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 2 && !ROUTING_STOP_WORDS.has(token))
+
+  const allExperts = Array.from(experts.values())
+  let best = allExperts[0]
+  let bestScore = -1
+
+  for (const expert of allExperts) {
+    const haystack = [
+      expert.name,
+      expert.description,
+      expert.expectation ?? '',
+      ...expert.glossary.map((entry) => `${entry.term} ${entry.meaning}`),
+    ]
+      .join(' ')
+      .toLowerCase()
+    const score = tokens.reduce(
+      (total, token) => total + (haystack.includes(token) ? 1 : 0),
+      0,
+    )
+    if (score > bestScore) {
+      best = expert
+      bestScore = score
+    }
+  }
+
+  return best
+}
+
+function createExpertId(name: string): string {
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'expert'
+  let candidate = slug
+  let suffix = 2
+  while (experts.has(candidate)) {
+    candidate = `${slug}-${suffix}`
+    suffix += 1
+  }
+  return candidate
+}
+
+function toTaskSummary(task: TaskDetail): TaskSummary {
+  return { ...task.summary }
+}
+
+function findGlossaryMatches(expert: ExpertDetail, content: string): GlossaryEntry[] {
+  const normalized = content.toLowerCase()
+  return expert.glossary.filter((entry) => {
+    const term = entry.term.toLowerCase().split(' (')[0]
+    const keys = term.split(/\s+/)
+    return keys.some((key) => key.length > 2 && normalized.includes(key))
+  })
+}
+
+function findReferencedConnector(content: string): ConnectorMetadata | undefined {
+  const normalized = content.toLowerCase()
+  return Array.from(connectors.values()).find(
+    (connector) =>
+      normalized.includes(connector.id.toLowerCase()) ||
+      normalized.includes(connector.name.toLowerCase()),
+  )
+}
+
+function composeAgentReply(expert: ExpertDetail, content: string): string {
+  const referenced = findReferencedConnector(content)
+  const connectorPrefix = referenced
+    ? `Referencing the ${referenced.name} connector (${referenced.id}) as the data channel. `
+    : ''
+
+  const matches = findGlossaryMatches(expert, content)
+  if (matches.length > 0) {
+    const primary = matches[0]
+    const extra = matches.find((entry) => entry.conceptId !== primary.conceptId)
+    const base = `${primary.term}: ${primary.meaning}`
+    const answer = extra
+      ? `${base} In the context of ${expert.name}, this connects directly to ${extra.term}, which covers how the two concepts interact in practice.`
+      : `${base} Let me know if you want this traced to related ${expert.name} concepts on the map.`
+    return connectorPrefix + answer
+  }
+
+  const examples = expert.glossary
+    .slice(0, 2)
+    .map((entry) => entry.term.split(' (')[0])
+    .join(' or ')
+  if (!examples) {
+    return (
+      connectorPrefix +
+      `The ${expert.name} expert does not have any ontology concepts yet. Start a Briefing or Schema Infering task to build its knowledge base, then I can answer questions about it.`
+    )
+  }
+  return (
+    connectorPrefix +
+    `Within the ${expert.name} expert, I can help you unpack how concepts such as ${examples} shape the current task. Could you narrow down which aspect you would like assessed?`
+  )
+}
+
+function estimateTokens(text: string): number {
+  return Math.max(12, Math.round(text.trim().length / 4))
+}
+
+function composeTemplateReply(template: TaskTemplate, content: string): string {
+  const referenced = findReferencedConnector(content)
+  const connectorPrefix = referenced
+    ? `Referencing the ${referenced.name} connector (${referenced.id}) as the data channel. `
+    : ''
+  return (
+    connectorPrefix +
+    `Within the ${template.name} template, the agent will confirm your expected output and move forward step by step. Share the specific input or outcome you want to focus on next — expected deliverables include ${template.deliverables.join(', ')}.`
+  )
+}
+
+function buildExtractedConcepts(task: TaskDetail): string[] {
+  const terms = glossaryTermsByExpertId[task.summary.expertId]
+  if (terms && terms.length >= 3) {
+    return [terms[5] ?? terms[0], 'Amortization Schedule', 'Make-Whole Provision']
+  }
+  return ['Concept Candidate A', 'Concept Candidate B']
+}
+
+export const mockApi: ConsoleApi = {
+  async listTasks(): Promise<TaskSummary[]> {
+    await replyDelay(120)
+    return Array.from(tasks.values()).map(toTaskSummary)
+  },
+
+  async listExperts(): Promise<ExpertSummary[]> {
+    await replyDelay(100)
+    return Array.from(experts.values()).map(toExpertSummary)
+  },
+
+  async getTask(taskId: string): Promise<TaskDetail> {
+    await replyDelay(180)
+    return structuredClone(findTask(taskId))
+  },
+
+  async getExpert(expertId: string): Promise<ExpertDetail> {
+    await replyDelay(160)
+    return structuredClone(findExpert(expertId))
+  },
+
+  async createExpert(input: CreateExpertInput): Promise<ExpertDetail> {
+    await replyDelay(320)
+    const name = typeof input?.name === 'string' ? input.name.trim() : ''
+    const expectation = typeof input?.expectation === 'string' ? input.expectation.trim() : ''
+
+    if (!name) {
+      throw new ApiError('Expert name is required.', 400)
+    }
+    if (!expectation) {
+      throw new ApiError('Expectation of this expert is required.', 400)
+    }
+
+    return structuredClone(addNewExpert(name, expectation))
+  },
+
+  async createTask(input: CreateTaskInput): Promise<CreateTaskResult> {
+    await replyDelay(420)
+    const requirement = typeof input?.requirement === 'string' ? input.requirement.trim() : ''
+    const requestedExpertId = typeof input?.expertId === 'string' ? input.expertId.trim() : ''
+    const templateId = typeof input?.templateId === 'string' ? input.templateId.trim() : ''
+
+    if (templateId) {
+      const template = taskTemplateFixtures.find((item) => item.id === templateId)
+      if (!template) {
+        throw new ApiError(`Task template "${templateId}" was not found.`, 404)
+      }
+
+      const taskId = `task-${Date.now()}-${++taskSequence}`
+      const createdAt = new Date().toISOString()
+      const summary: TaskSummary = {
+        id: taskId,
+        title: template.name,
+        kind: 'task',
+        expertId: template.id,
+        expertName: template.name,
+        createdAt,
+      }
+      const detail: TaskDetail = {
+        summary,
+        metrics: {
+          expertId: template.id,
+          expertName: template.name,
+          glossaryCount: 0,
+          linksCount: 0,
+          tokenUsage: 120,
+        },
+        messages: [
+          {
+            id: `${taskId}-m1`,
+            role: 'agent',
+            content: `Template task started: ${template.name}. ${template.summary} The agent will confirm the output you expect and move forward step by step — share your first goal or input whenever you're ready.`,
+            createdAt,
+          },
+        ],
+        briefing: null,
+      }
+      tasks.set(taskId, detail)
+      return { task: toTaskSummary(detail) }
+    }
+
+    if (!templateId && !requirement && !requestedExpertId) {
+      throw new ApiError('Provide an expectation or requirement, or select an expert.', 400)
+    }
+
+    let expert: ExpertDetail
+    let createdExpert: ExpertDetail | undefined
+    let routedAutomatically = false
+
+    if (requestedExpertId) {
+      expert = findExpert(requestedExpertId)
+    } else if (experts.size === 0) {
+      createdExpert = addNewExpert(deriveExpertName(requirement), requirement)
+      expert = createdExpert
+    } else {
+      expert = routeExpertByRequirement(requirement)
+      routedAutomatically = true
+    }
+
+    const taskId = `task-${Date.now()}-${++taskSequence}`
+    const createdAt = new Date().toISOString()
+    const titleSource = requirement || `${expert.name} session`
+    const title =
+      titleSource.length > 56 ? `${titleSource.slice(0, 55).trimEnd()}…` : titleSource
+
+    const summary: TaskSummary = {
+      id: taskId,
+      title,
+      kind: 'task',
+      expertId: expert.id,
+      expertName: expert.name,
+      createdAt,
+    }
+
+    const messages: ChatMessage[] = []
+    if (requirement) {
+      messages.push({
+        id: `${taskId}-m1`,
+        role: 'user',
+        content: requirement,
+        createdAt,
+      })
+      const intro = routedAutomatically
+        ? `I've routed this task to the ${expert.name} expert. `
+        : `You're working with the ${expert.name} expert. `
+      messages.push({
+        id: `${taskId}-m2`,
+        role: 'agent',
+        content: intro + composeAgentReply(expert, requirement),
+        createdAt,
+      })
+    } else {
+      messages.push({
+        id: `${taskId}-m1`,
+        role: 'agent',
+        content: `You're working with the ${expert.name} expert. Share what you would like to explore or accomplish in this task.`,
+        createdAt,
+      })
+    }
+
+    const detail: TaskDetail = {
+      summary,
+      metrics: {
+        expertId: expert.id,
+        expertName: expert.name,
+        glossaryCount: expert.glossaryCount,
+        linksCount: expert.linksCount,
+        tokenUsage: 120,
+      },
+      messages,
+      briefing: null,
+    }
+    tasks.set(taskId, detail)
+
+    return {
+      task: toTaskSummary(detail),
+      createdExpert: createdExpert ? toExpertSummary(createdExpert) : undefined,
+    }
+  },
+
+  async sendMessage(taskId: string, content: string): Promise<SendMessageResult> {
+    const task = findTask(taskId)
+    const trimmed = content.trim()
+    if (!trimmed) {
+      throw new ApiError('Message content cannot be empty.', 400)
+    }
+
+    const expert = experts.get(task.summary.expertId)
+    const template = expert
+      ? undefined
+      : taskTemplateFixtures.find((item) => item.id === task.summary.expertId)
+    if (!expert && !template) {
+      throw new ApiError(`Domain expert "${task.summary.expertId}" was not found.`, 404)
+    }
+
+    const userMessage: ChatMessage = {
+      id: `${taskId}-u-${Date.now()}`,
+      role: 'user',
+      content: trimmed,
+      createdAt: new Date().toISOString(),
+    }
+    task.messages.push(userMessage)
+
+    await replyDelay(700)
+
+    const replyText = template
+      ? composeTemplateReply(template, trimmed)
+      : composeAgentReply(expert!, trimmed)
+    const agentMessage: ChatMessage = {
+      id: `${taskId}-a-${Date.now()}`,
+      role: 'agent',
+      content: replyText,
+      createdAt: new Date().toISOString(),
+    }
+    task.messages.push(agentMessage)
+    task.metrics.tokenUsage += estimateTokens(trimmed) + estimateTokens(replyText)
+
+    return {
+      agentMessage: { ...agentMessage },
+      metrics: { ...task.metrics },
+    }
+  },
+
+  async extractConcepts(taskId: string): Promise<ExtractConceptsResult> {
+    const task = findTask(taskId)
+    await replyDelay(650)
+    return { concepts: buildExtractedConcepts(task) }
+  },
+
+  async createBriefing(expertId: string): Promise<TaskSummary> {
+    const expert = findExpert(expertId)
+    await replyDelay(800)
+
+    const taskId = `briefing-${expertId}`
+    const existing = tasks.get(taskId)
+    if (existing) {
+      return toTaskSummary(existing)
+    }
+
+    const createdAt = new Date().toISOString()
+    const summary: TaskSummary = {
+      id: taskId,
+      title: `Briefing · ${expert.name}`,
+      kind: 'briefing',
+      expertId: expert.id,
+      expertName: expert.name,
+      createdAt,
+    }
+    const briefing = createBriefingForExpert(expert)
+
+    const detail: TaskDetail = {
+      summary,
+      metrics: {
+        expertId: expert.id,
+        expertName: expert.name,
+        glossaryCount: expert.glossaryCount,
+        linksCount: expert.linksCount,
+        tokenUsage: 320,
+      },
+      messages: [
+        {
+          id: `${taskId}-m1`,
+          role: 'agent',
+          content: `Briefing started for the ${expert.name} expert. Share your first business statement in natural language — I'll interpret it, check it against the existing ontology for conflicts, and prepare any new glossary for extraction.`,
+          createdAt,
+        },
+      ],
+      briefing,
+    }
+    tasks.set(taskId, detail)
+    return toTaskSummary(detail)
+  },
+
+  async getBriefingPreview(expertId: string): Promise<BriefingContent> {
+    const expert = findExpert(expertId)
+    await replyDelay(200)
+    return createBriefingForExpert(expert)
+  },
+
+  async createSchemaInfering(expertId: string): Promise<TaskSummary> {
+    const expert = findExpert(expertId)
+    await replyDelay(700)
+
+    const taskId = `schema-infering-${expertId}`
+    const existing = tasks.get(taskId)
+    if (existing) {
+      return toTaskSummary(existing)
+    }
+
+    const createdAt = new Date().toISOString()
+    const summary: TaskSummary = {
+      id: taskId,
+      title: `Schema Infering · ${expert.name}`,
+      kind: 'schema-infering',
+      expertId: expert.id,
+      expertName: expert.name,
+      createdAt,
+    }
+
+    const detail: TaskDetail = {
+      summary,
+      metrics: {
+        expertId: expert.id,
+        expertName: expert.name,
+        glossaryCount: expert.glossaryCount,
+        linksCount: expert.linksCount,
+        tokenUsage: 180,
+      },
+      messages: [
+        {
+          id: `${taskId}-m1`,
+          role: 'agent',
+          content: `Schema infering started for the ${expert.name} expert. Reference a published connector with @ to read its schema metadata — I'll infer candidate glossary terms and relationships for you to review and edit before conflicts are presented.`,
+          createdAt,
+        },
+      ],
+      briefing: null,
+    }
+
+    tasks.set(taskId, detail)
+    return toTaskSummary(detail)
+  },
+
+  async listConnectors(): Promise<ConnectorMetadata[]> {
+    await replyDelay(140)
+    return Array.from(connectors.values()).map((connector) => ({ ...connector }))
+  },
+
+  async createConnector(input: ConnectorMetadataInput): Promise<ConnectorMetadata> {
+    await replyDelay(320)
+    const normalized = normalizeConnectorInput(input)
+    if (!normalized.id) {
+      throw new ApiError('Connector ID is required.', 400)
+    }
+    if (!CONNECTOR_ID_PATTERN.test(normalized.id)) {
+      throw new ApiError(
+        'Connector ID may only contain letters, numbers, hyphens, and underscores.',
+        400,
+      )
+    }
+    if (connectors.has(normalized.id)) {
+      throw new ApiError(`Connector ID "${normalized.id}" already exists.`, 409)
+    }
+
+    const connector: ConnectorMetadata = {
+      ...normalized,
+      updatedAt: new Date().toISOString(),
+    }
+    connectors.set(connector.id, connector)
+    return { ...connector }
+  },
+
+  async updateConnector(
+    connectorId: string,
+    input: ConnectorMetadataInput,
+  ): Promise<ConnectorMetadata> {
+    await replyDelay(280)
+    const existing = findConnector(connectorId)
+    const normalized = normalizeConnectorInput(input)
+    const updated: ConnectorMetadata = {
+      ...existing,
+      name: normalized.name,
+      type: normalized.type,
+      visibleLayer: normalized.visibleLayer,
+      published: normalized.published,
+      updatedAt: new Date().toISOString(),
+    }
+    connectors.set(connectorId, updated)
+    return { ...updated }
+  },
+
+  async setConnectorPublished(connectorId: string, published: boolean): Promise<ConnectorMetadata> {
+    await replyDelay(240)
+    const existing = findConnector(connectorId)
+    const updated: ConnectorMetadata = {
+      ...existing,
+      published: Boolean(published),
+      updatedAt: new Date().toISOString(),
+    }
+    connectors.set(connectorId, updated)
+    return { ...updated }
+  },
+
+  async listTaskTemplates(): Promise<TaskTemplate[]> {
+    await replyDelay(160)
+    return taskTemplateFixtures.map((template) => structuredClone(template))
+  },
+}

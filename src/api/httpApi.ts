@@ -1,0 +1,100 @@
+import { ApiError, request } from './http'
+import type { ConsoleApi } from './contract'
+import type {
+  BriefingContent,
+  ConnectorMetadata,
+  ConnectorMetadataInput,
+  CreateExpertInput,
+  CreateTaskInput,
+  CreateTaskResult,
+  ExpertDetail,
+  ExpertSummary,
+  ExtractConceptsResult,
+  SendMessageResult,
+  TaskDetail,
+  TaskSummary,
+  TaskTemplate,
+} from '@/types'
+
+export const httpApi: ConsoleApi = {
+  listTasks() {
+    return request<TaskSummary[]>('/tasks')
+  },
+  listExperts() {
+    return request<ExpertSummary[]>('/experts')
+  },
+  getTask(taskId) {
+    return request<TaskDetail>(`/tasks/${encodeURIComponent(taskId)}`)
+  },
+  getExpert(expertId) {
+    return request<ExpertDetail>(`/experts/${encodeURIComponent(expertId)}`)
+  },
+  createExpert(input: CreateExpertInput) {
+    return request<ExpertDetail>('/experts', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+  createTask(input: CreateTaskInput) {
+    return request<CreateTaskResult>('/tasks', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+  sendMessage(taskId, content) {
+    return request<SendMessageResult>(`/tasks/${encodeURIComponent(taskId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    })
+  },
+  extractConcepts(taskId) {
+    return request<ExtractConceptsResult>(
+      `/tasks/${encodeURIComponent(taskId)}/extract-concepts`,
+      { method: 'POST' },
+    )
+  },
+  createBriefing(expertId) {
+    return request<TaskSummary>(`/experts/${encodeURIComponent(expertId)}/briefing`, {
+      method: 'POST',
+    })
+  },
+  getBriefingPreview(expertId) {
+    return request<BriefingContent>(
+      `/experts/${encodeURIComponent(expertId)}/briefing/preview`,
+    )
+  },
+  createSchemaInfering(expertId) {
+    return request<TaskSummary>(`/experts/${encodeURIComponent(expertId)}/schema-infering`, {
+      method: 'POST',
+    })
+  },
+  listConnectors() {
+    return request<ConnectorMetadata[]>('/connectors')
+  },
+  createConnector(input: ConnectorMetadataInput) {
+    return request<ConnectorMetadata>('/connectors', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+  updateConnector(connectorId, input) {
+    return request<ConnectorMetadata>(`/connectors/${encodeURIComponent(connectorId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    })
+  },
+  setConnectorPublished(connectorId, published) {
+    return request<ConnectorMetadata>(
+      `/connectors/${encodeURIComponent(connectorId)}/published`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ published }),
+      },
+    )
+  },
+  listTaskTemplates() {
+    return request<TaskTemplate[]>('/task-templates')
+  },
+}
+
+export { ApiError }
