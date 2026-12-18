@@ -143,20 +143,25 @@ function handleSelect(nodeId: string): void {
 <style scoped>
 .concept-graph {
   flex: 1;
-  min-height: 320px;
+  min-height: 280px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 18px 2px;
-  background-image: radial-gradient(#e2e8f0 1px, transparent 1px);
-  background-size: 22px 22px;
+  padding: 4px 16px 0;
+  background-color: #fbfcff;
+  background-image:
+    radial-gradient(circle at 50% 46%, rgba(99, 102, 241, 0.055), transparent 56%),
+    radial-gradient(#dfe6f2 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    22px 22px;
   background-position: center;
 }
 
 .concept-graph svg {
   width: 100%;
   height: 100%;
-  max-height: 520px;
+  max-height: 460px;
   overflow: visible;
   animation: graph-in 0.4s ease both;
 }
@@ -182,9 +187,9 @@ function handleSelect(nodeId: string): void {
 
 .graph-node__circle {
   fill: #ffffff;
-  stroke: #cbd5e1;
+  stroke: #cfd8e6;
   stroke-width: 2;
-  filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.07));
+  filter: drop-shadow(0 6px 14px rgba(15, 23, 42, 0.09));
   transition:
     fill 0.18s ease,
     stroke 0.18s ease,

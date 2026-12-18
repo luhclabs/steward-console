@@ -14,6 +14,7 @@ import type {
   ExpertSummary,
   ExtractConceptsResult,
   GlossaryEntry,
+  McpServer,
   SendMessageResult,
   TaskDetail,
   TaskSummary,
@@ -25,6 +26,7 @@ import {
   createBriefingForExpert,
   expertFixtures,
   glossaryTermsByExpertId,
+  mcpServerFixtures,
   taskFixtures,
   taskTemplateFixtures,
 } from './data'
@@ -43,6 +45,11 @@ for (const fixture of taskFixtures) {
 const connectors = new Map<string, ConnectorMetadata>()
 for (const fixture of connectorFixtures) {
   connectors.set(fixture.id, structuredClone(fixture))
+}
+
+const mcpServers = new Map<string, McpServer>()
+for (const fixture of mcpServerFixtures) {
+  mcpServers.set(fixture.id, structuredClone(fixture))
 }
 
 const CONNECTOR_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/
@@ -289,6 +296,12 @@ function composeTemplateReply(template: TaskTemplate, content: string): string {
 }
 
 function buildExtractedConcepts(task: TaskDetail): string[] {
+  if (task.summary.id === 'briefing-loan') {
+    return ['Early Warning Pool']
+  }
+  if (task.summary.id === 'schema-infering-loan') {
+    return ['Amortization Schedule', 'Commitment Fee', 'Benchmark Rate', 'Make-Whole Provision']
+  }
   const terms = glossaryTermsByExpertId[task.summary.expertId]
   if (terms && terms.length >= 3) {
     return [terms[5] ?? terms[0], 'Amortization Schedule', 'Make-Whole Provision']
@@ -662,5 +675,25 @@ export const mockApi: ConsoleApi = {
   async listTaskTemplates(): Promise<TaskTemplate[]> {
     await replyDelay(160)
     return taskTemplateFixtures.map((template) => structuredClone(template))
+  },
+
+  async listMcpServers(): Promise<McpServer[]> {
+    await replyDelay(150)
+    return Array.from(mcpServers.values()).map((server) => structuredClone(server))
+  },
+
+  async setMcpServerPublished(serverId: string, published: boolean): Promise<McpServer> {
+    await replyDelay(240)
+    const existing = mcpServers.get(serverId)
+    if (!existing) {
+      throw new ApiError(`MCP server "${serverId}" was not found.`, 404)
+    }
+    const updated: McpServer = {
+      ...existing,
+      published: Boolean(published),
+      updatedAt: new Date().toISOString(),
+    }
+    mcpServers.set(serverId, updated)
+    return structuredClone(updated)
   },
 }

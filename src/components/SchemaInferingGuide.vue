@@ -227,9 +227,9 @@ function handleConfirm(): void {
 .caution-card {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 15px 17px;
-  border-radius: 15px;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 13px;
   background: #fffbeb;
   border: 1px solid #fcd34d;
 }
@@ -237,24 +237,24 @@ function handleConfirm(): void {
 .caution-card__icon {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
   background: #fef3c7;
   color: #d97706;
   flex-shrink: 0;
 }
 
 .caution-card h3 {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
   color: #92400e;
-  margin-bottom: 3px;
+  margin-bottom: 2px;
 }
 
 .caution-card p {
-  font-size: 13px;
-  line-height: 1.62;
+  font-size: 12.5px;
+  line-height: 1.55;
   color: #78350f;
 }
 

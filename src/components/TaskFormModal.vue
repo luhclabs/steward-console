@@ -231,8 +231,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(15, 23, 42, 0.42);
-  backdrop-filter: blur(4px);
+  background: rgba(15, 23, 42, 0.46);
+  backdrop-filter: blur(6px);
   animation: overlay-in 0.16s ease both;
 }
 
@@ -243,8 +243,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   overflow: hidden;
   background: var(--surface);
-  border-radius: 20px;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+  border-radius: 22px;
+  box-shadow: 0 28px 70px -16px rgba(15, 23, 42, 0.42);
   animation: modal-in 0.2s ease both;
 }
 
@@ -254,23 +254,23 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 22px 24px 16px;
+  padding: 15px 20px 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
 .task-modal__header h2 {
-  margin-top: 2px;
-  font-size: 18px;
+  margin-top: 1px;
+  font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 
 .task-modal__subtitle {
-  margin-top: 5px;
+  margin-top: 3px;
   max-width: 480px;
-  font-size: 12.5px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--text-muted);
 }
 
@@ -296,20 +296,20 @@ onBeforeUnmount(() => {
 
 .task-modal__body {
   overflow-y: auto;
-  padding: 20px 24px 22px;
+  padding: 14px 20px 16px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
 }
 
 .requirement-field {
-  padding: 16px;
-  border-radius: 16px;
+  padding: 12px 14px;
+  border-radius: 13px;
   border: 1px solid #dbe3ff;
   background: linear-gradient(135deg, #eef2ff 0%, #faf8ff 100%);
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 7px;
 }
 
 .requirement-field__label-row {
@@ -322,8 +322,8 @@ onBeforeUnmount(() => {
 .requirement-field__label {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 14px;
+  gap: 6px;
+  font-size: 13px;
   font-weight: 700;
   color: #312e81;
 }
@@ -355,13 +355,13 @@ onBeforeUnmount(() => {
 
 .requirement-field__input {
   width: 100%;
-  min-height: 116px;
-  padding: 14px 16px;
+  min-height: 92px;
+  padding: 10px 12px;
   border: 1.5px solid #a5b4fc;
-  border-radius: 14px;
+  border-radius: 11px;
   background: var(--surface);
-  font-size: 14.5px;
-  line-height: 1.6;
+  font-size: 13.5px;
+  line-height: 1.55;
   color: var(--text);
   resize: vertical;
   outline: none;
@@ -405,7 +405,7 @@ onBeforeUnmount(() => {
 .experts-picker {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
 }
 
 .experts-picker__header {
@@ -438,8 +438,8 @@ onBeforeUnmount(() => {
 .experts-picker__list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: 228px;
+  gap: 6px;
+  max-height: 190px;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -447,11 +447,11 @@ onBeforeUnmount(() => {
 .expert-option {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 9px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--surface);
   text-align: left;
   transition:
@@ -474,9 +474,9 @@ onBeforeUnmount(() => {
 .expert-option__avatar {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
   background: var(--accent-soft-strong);
   color: var(--accent-strong);
   font-size: 13px;
@@ -571,8 +571,8 @@ onBeforeUnmount(() => {
 }
 
 .task-modal__cancel {
-  height: 42px;
-  padding: 0 17px;
+  height: 38px;
+  padding: 0 15px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
   background: var(--surface);
@@ -590,8 +590,8 @@ onBeforeUnmount(() => {
 }
 
 .task-modal__submit {
-  height: 42px;
-  padding: 0 20px;
+  height: 38px;
+  padding: 0 18px;
   font-size: 13px;
 }
 

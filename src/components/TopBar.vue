@@ -27,6 +27,9 @@ const pageTitle = computed(() => {
   if (route.name === 'connectors') {
     return 'Connector Metadata'
   }
+  if (route.name === 'mcp-servers') {
+    return 'MCP Server'
+  }
   return 'Workspace'
 })
 </script>
@@ -52,12 +55,13 @@ const pageTitle = computed(() => {
 .topbar {
   display: flex;
   align-items: center;
-  gap: 16px;
-  height: 64px;
-  padding: 0 24px;
-  background: rgba(255, 255, 255, 0.82);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border);
+  gap: 14px;
+  height: 56px;
+  padding: 0 20px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(18px) saturate(140%);
+  border-bottom: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.02);
   flex-shrink: 0;
   z-index: 10;
 }
@@ -72,30 +76,32 @@ const pageTitle = computed(() => {
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 52%, #7c3aed 100%);
   color: #fff;
-  box-shadow: 0 6px 16px rgba(79, 70, 229, 0.3);
+  box-shadow:
+    0 8px 18px -4px rgba(79, 70, 229, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .brand-name {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   color: var(--text);
 }
 
 .topbar__divider {
   width: 1px;
-  height: 24px;
-  background: var(--border-strong);
+  height: 20px;
+  background: var(--border);
   flex-shrink: 0;
 }
 
 .topbar__title {
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 550;
   color: var(--text-secondary);
   letter-spacing: -0.005em;
@@ -108,16 +114,17 @@ const pageTitle = computed(() => {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 11px;
+  gap: 6px;
+  padding: 4px 9px;
   border-radius: var(--radius-pill);
-  background: var(--success-soft);
+  background: rgba(255, 255, 255, 0.72);
   color: var(--success);
-  border: 1px solid #d1fae5;
+  border: 1px solid #cdeee0;
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 650;
   white-space: nowrap;
   flex-shrink: 0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 
 .topbar__status.is-mock {

@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  ChevronDown,
   FileSearch,
   FileText,
   LayoutTemplate,
@@ -11,6 +12,7 @@ import {
   PanelLeftOpen,
   Plug,
   Plus,
+  Server,
   Users,
 } from 'lucide-vue-next'
 import ExpertFormModal from '@/components/ExpertFormModal.vue'
@@ -33,6 +35,16 @@ function readInitialCollapsed(): boolean {
 }
 
 const collapsed = ref(readInitialCollapsed())
+const tasksCollapsed = ref(false)
+const expertsCollapsed = ref(false)
+
+function toggleTasksSection(): void {
+  tasksCollapsed.value = !tasksCollapsed.value
+}
+
+function toggleExpertsSection(): void {
+  expertsCollapsed.value = !expertsCollapsed.value
+}
 
 watch(collapsed, (value) => {
   try {
@@ -58,6 +70,7 @@ function isExpertActive(expertId: string): boolean {
 
 const isTaskTemplatesActive = computed(() => route.name === 'task-templates')
 const isConnectorsActive = computed(() => route.name === 'connectors')
+const isMcpServersActive = computed(() => route.name === 'mcp-servers')
 
 const showAddTaskModal = ref(false)
 const savingTask = ref(false)
@@ -145,8 +158,22 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
           class="nav-section__header"
           :title="collapsed ? 'Tasks' : undefined"
         >
-          <ListChecks :size="15" class="nav-section__icon" />
-          <span class="nav-section__label">Tasks</span>
+          <button
+            type="button"
+            class="nav-section__toggle"
+            :aria-expanded="!tasksCollapsed"
+            aria-controls="nav-tasks-list"
+            @click="toggleTasksSection"
+          >
+            <ListChecks :size="15" class="nav-section__icon" />
+            <span class="nav-section__label">Tasks</span>
+            <ChevronDown
+              :size="13"
+              class="nav-section__chevron"
+              :class="{ 'is-collapsed': tasksCollapsed }"
+              aria-hidden="true"
+            />
+          </button>
           <span class="nav-section__meta">
             <span v-if="!loading" class="nav-section__count">{{ store.tasks.length }}</span>
             <button
@@ -161,7 +188,7 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
             </button>
           </span>
         </div>
-        <nav class="nav-list" aria-label="Tasks">
+        <nav v-show="!tasksCollapsed" id="nav-tasks-list" class="nav-list" aria-label="Tasks">
           <template v-if="loading">
             <span class="nav-skeleton skeleton"></span>
             <span class="nav-skeleton skeleton"></span>
@@ -204,43 +231,28 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
         </nav>
       </section>
 
-      <div class="nav-tab-wrap">
-        <RouterLink
-          to="/task-templates"
-          class="nav-item nav-item--templates"
-          :class="{ 'is-active': isTaskTemplatesActive }"
-          :aria-current="isTaskTemplatesActive ? 'page' : undefined"
-          :aria-label="collapsed ? 'Task Templates' : undefined"
-          :title="collapsed ? 'Task Templates' : undefined"
-        >
-          <span class="nav-item__icon nav-item__icon--template" aria-hidden="true">
-            <LayoutTemplate :size="17" :stroke-width="2" />
-          </span>
-          <span class="nav-item__label">Task Templates</span>
-        </RouterLink>
-        <RouterLink
-          to="/connectors"
-          class="nav-item nav-item--connectors"
-          :class="{ 'is-active': isConnectorsActive }"
-          :aria-current="isConnectorsActive ? 'page' : undefined"
-          :aria-label="collapsed ? 'Connector Metadata' : undefined"
-          :title="collapsed ? 'Connector Metadata' : undefined"
-        >
-          <span class="nav-item__icon nav-item__icon--connector" aria-hidden="true">
-            <Plug :size="17" :stroke-width="2" />
-          </span>
-          <span class="nav-item__label">Connector Metadata</span>
-        </RouterLink>
-      </div>
-
       <section class="nav-section" aria-labelledby="nav-experts-label">
         <div
           id="nav-experts-label"
           class="nav-section__header"
           :title="collapsed ? 'Domain Experts' : undefined"
         >
-          <Users :size="15" class="nav-section__icon" />
-          <span class="nav-section__label">Domain Experts</span>
+          <button
+            type="button"
+            class="nav-section__toggle"
+            :aria-expanded="!expertsCollapsed"
+            aria-controls="nav-experts-list"
+            @click="toggleExpertsSection"
+          >
+            <Users :size="15" class="nav-section__icon" />
+            <span class="nav-section__label">Domain Experts</span>
+            <ChevronDown
+              :size="13"
+              class="nav-section__chevron"
+              :class="{ 'is-collapsed': expertsCollapsed }"
+              aria-hidden="true"
+            />
+          </button>
           <span class="nav-section__meta">
             <span v-if="!loading" class="nav-section__count">{{ store.experts.length }}</span>
             <button
@@ -255,7 +267,7 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
             </button>
           </span>
         </div>
-        <nav class="nav-list" aria-label="Domain Experts">
+        <nav v-show="!expertsCollapsed" id="nav-experts-list" class="nav-list" aria-label="Domain Experts">
           <template v-if="loading">
             <span class="nav-skeleton skeleton"></span>
             <span class="nav-skeleton skeleton"></span>
@@ -280,6 +292,48 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
           </template>
         </nav>
       </section>
+
+      <div class="nav-tab-wrap">
+        <RouterLink
+          to="/connectors"
+          class="nav-item nav-item--connectors"
+          :class="{ 'is-active': isConnectorsActive }"
+          :aria-current="isConnectorsActive ? 'page' : undefined"
+          :aria-label="collapsed ? 'Connector Metadata' : undefined"
+          :title="collapsed ? 'Connector Metadata' : undefined"
+        >
+          <span class="nav-item__icon nav-item__icon--connector" aria-hidden="true">
+            <Plug :size="17" :stroke-width="2" />
+          </span>
+          <span class="nav-item__label">Connector Metadata</span>
+        </RouterLink>
+        <RouterLink
+          to="/mcp-servers"
+          class="nav-item nav-item--mcp"
+          :class="{ 'is-active': isMcpServersActive }"
+          :aria-current="isMcpServersActive ? 'page' : undefined"
+          :aria-label="collapsed ? 'MCP Server' : undefined"
+          :title="collapsed ? 'MCP Server' : undefined"
+        >
+          <span class="nav-item__icon nav-item__icon--mcp" aria-hidden="true">
+            <Server :size="17" :stroke-width="2" />
+          </span>
+          <span class="nav-item__label">MCP Server</span>
+        </RouterLink>
+        <RouterLink
+          to="/task-templates"
+          class="nav-item nav-item--templates"
+          :class="{ 'is-active': isTaskTemplatesActive }"
+          :aria-current="isTaskTemplatesActive ? 'page' : undefined"
+          :aria-label="collapsed ? 'Task Templates' : undefined"
+          :title="collapsed ? 'Task Templates' : undefined"
+        >
+          <span class="nav-item__icon nav-item__icon--template" aria-hidden="true">
+            <LayoutTemplate :size="17" :stroke-width="2" />
+          </span>
+          <span class="nav-item__label">Task Templates</span>
+        </RouterLink>
+      </div>
     </div>
 
     <TaskFormModal
@@ -303,14 +357,14 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
 
 <style scoped>
 .side-nav {
-  --sidebar-expanded: 252px;
-  --sidebar-collapsed: 76px;
+  --sidebar-expanded: 240px;
+  --sidebar-collapsed: 68px;
   width: var(--sidebar-expanded);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  padding: 14px 12px 20px;
-  background: var(--surface);
+  padding: 12px 10px 16px;
+  background: linear-gradient(180deg, #ffffff 0%, #fbfcfe 100%);
   border-right: 1px solid var(--border);
   overflow-y: auto;
   overflow-x: hidden;
@@ -329,9 +383,9 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 34px;
-  padding: 0 4px;
-  margin-bottom: 14px;
+  height: 30px;
+  padding: 0 6px;
+  margin-bottom: 10px;
   flex-shrink: 0;
 }
 
@@ -377,42 +431,67 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
 .side-nav__sections {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
   flex: 1;
 }
 
 .nav-section {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .nav-tab-wrap {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
+  margin-top: auto;
+  padding-top: 12px;
 }
 
 .side-nav.is-collapsed .nav-tab-wrap {
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   padding: 10px 0;
-  margin: -2px 0;
+  margin: auto 0 -2px;
 }
 
 .nav-section__header {
   display: flex;
   align-items: center;
-  gap: 7px;
-  height: 26px;
+  gap: 5px;
+  height: 24px;
   padding: 0 8px;
-  margin-bottom: 4px;
-  font-size: 11px;
+  margin-bottom: 2px;
+  font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: var(--text-subtle);
+  color: #8b95a7;
   white-space: nowrap;
+}
+
+.nav-section__toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.nav-section__toggle:hover {
+  color: #5b667a;
 }
 
 .nav-section__icon {
@@ -420,8 +499,19 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
 }
 
 .nav-section__label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.nav-section__chevron {
+  flex-shrink: 0;
+  color: #a3adbd;
+  transition: transform 0.18s ease;
+}
+
+.nav-section__chevron.is-collapsed {
+  transform: rotate(-90deg);
 }
 
 .nav-section__count {
@@ -429,12 +519,12 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 6px;
+  min-width: 21px;
+  height: 19px;
+  padding: 0 7px;
   border-radius: var(--radius-pill);
-  background: var(--surface-muted);
-  color: var(--text-muted);
+  background: #f0f3f8;
+  color: #7a8599;
   font-size: 10.5px;
   font-weight: 650;
   letter-spacing: 0;
@@ -481,27 +571,32 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
 
 .side-nav.is-collapsed .nav-section__label,
 .side-nav.is-collapsed .nav-section__count,
-.side-nav.is-collapsed .nav-section__meta {
+.side-nav.is-collapsed .nav-section__meta,
+.side-nav.is-collapsed .nav-section__chevron {
   display: none;
+}
+
+.side-nav.is-collapsed .nav-section__toggle {
+  justify-content: center;
 }
 
 .nav-list {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .nav-item {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 40px;
-  padding: 0 10px;
-  border-radius: 10px;
-  color: var(--text-secondary);
+  gap: 9px;
+  height: 37px;
+  padding: 0 9px;
+  border-radius: 11px;
+  color: #4b576a;
   font-size: 13.5px;
-  font-weight: 550;
+  font-weight: 560;
   white-space: nowrap;
   transition:
     background 0.16s ease,
@@ -511,33 +606,35 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
 }
 
 .nav-item:hover {
-  background: var(--surface-muted);
+  background: #f4f6fb;
   color: var(--text);
 }
 
 .nav-item.is-active {
-  background: linear-gradient(135deg, #eef2ff, #f5f3ff);
+  background: linear-gradient(135deg, #eef2ff 0%, #f5f3ff 100%);
   color: var(--accent-strong);
   font-weight: 650;
-  box-shadow: inset 0 0 0 1px var(--accent-soft-strong);
+  box-shadow:
+    inset 0 0 0 1px #dfe5ff,
+    0 6px 14px -10px rgba(79, 70, 229, 0.45);
 }
 
 .nav-item.is-active::before {
   content: '';
   position: absolute;
   left: 0;
-  top: 10px;
-  bottom: 10px;
+  top: 11px;
+  bottom: 11px;
   width: 3px;
   border-radius: 0 4px 4px 0;
-  background: var(--accent);
+  background: linear-gradient(180deg, #6366f1, #8b5cf6);
 }
 
 .nav-item__icon {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 25px;
+  height: 25px;
   border-radius: 8px;
   flex-shrink: 0;
   color: var(--text-muted);
@@ -608,6 +705,21 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
   box-shadow: 0 2px 6px rgba(79, 70, 229, 0.18);
 }
 
+.nav-item__icon--mcp {
+  background: #ecfdf5;
+  color: #059669;
+}
+
+.nav-item:hover .nav-item__icon--mcp {
+  color: #047857;
+}
+
+.nav-item.is-active .nav-item__icon--mcp {
+  background: #ffffff;
+  color: #059669;
+  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.18);
+}
+
 .nav-item__label {
   flex: 1 1 auto;
   min-width: 0;
@@ -624,7 +736,7 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
 .side-nav.is-collapsed .nav-item {
   justify-content: center;
   padding: 0;
-  height: 44px;
+  height: 38px;
   gap: 0;
 }
 
@@ -639,8 +751,8 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
 }
 
 .nav-skeleton {
-  height: 40px;
-  border-radius: 10px;
+  height: 42px;
+  border-radius: 12px;
 }
 
 .side-nav.is-collapsed .nav-skeleton {
@@ -686,6 +798,7 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
 
   .nav-tab-wrap {
     flex: 0 0 auto;
+    margin-top: 0;
     padding-top: 32px;
   }
 
@@ -709,6 +822,14 @@ async function handleCreateExpert(input: CreateExpertInput): Promise<void> {
 
   .side-nav.is-collapsed .nav-section__count {
     display: inline-flex;
+  }
+
+  .side-nav.is-collapsed .nav-section__chevron {
+    display: block;
+  }
+
+  .side-nav.is-collapsed .nav-section__toggle {
+    justify-content: flex-start;
   }
 
   .nav-list {

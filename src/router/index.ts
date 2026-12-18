@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import TaskView from '@/views/TaskView.vue'
 import ExpertView from '@/views/ExpertView.vue'
 import ConnectorsView from '@/views/ConnectorsView.vue'
+import McpServersView from '@/views/McpServersView.vue'
 import TaskTemplatesView from '@/views/TaskTemplatesView.vue'
 
 const router = createRouter({
@@ -30,6 +31,11 @@ const router = createRouter({
       path: '/connectors',
       name: 'connectors',
       component: ConnectorsView,
+    },
+    {
+      path: '/mcp-servers',
+      name: 'mcp-servers',
+      component: McpServersView,
     },
     {
       path: '/:pathMatch(.*)*',

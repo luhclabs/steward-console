@@ -233,8 +233,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(15, 23, 42, 0.44);
-  backdrop-filter: blur(4px);
+  background: rgba(15, 23, 42, 0.46);
+  backdrop-filter: blur(6px);
   animation: overlay-in 0.16s ease both;
 }
 
@@ -245,8 +245,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   overflow: hidden;
   background: var(--surface);
-  border-radius: 20px;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+  border-radius: 22px;
+  box-shadow: 0 28px 70px -16px rgba(15, 23, 42, 0.42);
   animation: modal-in 0.2s ease both;
 }
 
@@ -255,40 +255,40 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 14px;
-  padding: 22px 24px 18px;
+  gap: 12px;
+  padding: 15px 20px 12px;
   border-bottom: 1px solid var(--border);
 }
 
 .template-modal__heading {
   display: flex;
   align-items: flex-start;
-  gap: 13px;
+  gap: 10px;
   min-width: 0;
 }
 
 .template-modal__icon {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 13px;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
   background: linear-gradient(135deg, #eef2ff, #f5f3ff);
   color: var(--accent);
   flex-shrink: 0;
 }
 
 .template-modal__header h2 {
-  margin-top: 2px;
-  font-size: 19px;
+  margin-top: 1px;
+  font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.015em;
 }
 
 .template-modal__tagline {
-  margin-top: 4px;
-  font-size: 13px;
-  line-height: 1.5;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--text-muted);
 }
 
@@ -314,14 +314,14 @@ onBeforeUnmount(() => {
 
 .template-modal__body {
   overflow-y: auto;
-  padding: 20px 24px;
+  padding: 13px 20px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 11px;
 }
 
 .template-overview {
-  padding: 16px 18px;
+  padding: 11px 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--accent-soft-strong);
   background: linear-gradient(135deg, var(--accent-soft), #f5f3ff);
@@ -330,30 +330,30 @@ onBeforeUnmount(() => {
 .template-overview__label {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 11px;
+  gap: 6px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: var(--accent-strong);
-  margin-bottom: 8px;
+  margin-bottom: 5px;
 }
 
 .template-overview__text {
-  font-size: 14px;
-  line-height: 1.65;
+  font-size: 13px;
+  line-height: 1.55;
   color: #312e81;
 }
 
 .template-overview__note {
   display: flex;
   align-items: flex-start;
-  gap: 7px;
-  margin-top: 10px;
-  padding-top: 10px;
+  gap: 6px;
+  margin-top: 7px;
+  padding-top: 7px;
   border-top: 1px dashed rgba(99, 102, 241, 0.28);
-  font-size: 12.5px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.48;
   color: #4338ca;
 }
 
@@ -363,7 +363,7 @@ onBeforeUnmount(() => {
 }
 
 .template-card {
-  padding: 16px 18px;
+  padding: 11px 13px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-soft);
@@ -376,12 +376,12 @@ onBeforeUnmount(() => {
 .template-card__head {
   display: flex;
   align-items: center;
-  gap: 9px;
-  margin-bottom: 10px;
+  gap: 7px;
+  margin-bottom: 7px;
 }
 
 .template-card__head h3 {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--text);
 }
@@ -389,9 +389,9 @@ onBeforeUnmount(() => {
 .template-card__icon {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
+  width: 23px;
+  height: 23px;
+  border-radius: 7px;
   flex-shrink: 0;
 }
 
@@ -416,34 +416,34 @@ onBeforeUnmount(() => {
 }
 
 .template-card__hint {
-  margin: -4px 0 11px;
-  font-size: 12px;
-  line-height: 1.5;
+  margin: -3px 0 8px;
+  font-size: 11.5px;
+  line-height: 1.42;
   color: var(--text-muted);
 }
 
 .template-role {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 9px;
   flex-wrap: wrap;
 }
 
 .template-role__description {
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: 12.5px;
+  line-height: 1.48;
   color: var(--text-secondary);
   flex: 1;
-  min-width: 220px;
+  min-width: 210px;
 }
 
 .role-badge {
   display: inline-flex;
   align-items: center;
-  height: 26px;
-  padding: 0 11px;
+  height: 23px;
+  padding: 0 9px;
   border-radius: var(--radius-pill);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.01em;
   white-space: nowrap;
@@ -464,7 +464,7 @@ onBeforeUnmount(() => {
 .template-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 11px;
 }
 
 .template-card--wide {
@@ -477,15 +477,15 @@ onBeforeUnmount(() => {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 6px;
 }
 
 .template-list li {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  font-size: 13px;
-  line-height: 1.5;
+  gap: 7px;
+  font-size: 12.5px;
+  line-height: 1.44;
   color: var(--text-secondary);
 }
 
@@ -501,23 +501,23 @@ onBeforeUnmount(() => {
   padding: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 18px;
+  gap: 8px 14px;
 }
 
 .deliverable-list li {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
-  font-size: 13px;
-  line-height: 1.5;
+  gap: 7px;
+  font-size: 12.5px;
+  line-height: 1.44;
   color: var(--text-secondary);
 }
 
 .deliverable-list__index {
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 19px;
+  height: 19px;
   border-radius: 50%;
   background: var(--accent);
   color: #fff;
@@ -531,8 +531,8 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 24px;
+  gap: 7px;
+  padding: 10px 20px;
   border-top: 1px solid var(--border);
   background: var(--surface-soft);
 }
@@ -550,25 +550,25 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .template-modal__footer-note {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-muted);
 }
 
 .template-modal__actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin-left: auto;
 }
 
 .template-modal__cancel {
-  height: 42px;
-  padding: 0 18px;
+  height: 38px;
+  padding: 0 15px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
   background: var(--surface);
@@ -586,9 +586,9 @@ onBeforeUnmount(() => {
 }
 
 .template-modal__confirm {
-  height: 42px;
-  padding: 0 22px;
-  font-size: 13px;
+  height: 38px;
+  padding: 0 18px;
+  font-size: 12.5px;
 }
 
 @keyframes overlay-in {

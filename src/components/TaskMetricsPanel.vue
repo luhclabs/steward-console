@@ -92,59 +92,59 @@ const metrics = computed(() => props.task.metrics)
 .metrics-panel__header {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 17px 20px;
+  gap: 8px;
+  padding: 13px 16px;
   border-bottom: 1px solid var(--border);
 }
 
 .metrics-panel__icon {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
   background: var(--accent-soft);
   color: var(--accent);
 }
 
 .metrics-panel__title {
-  font-size: 14px;
-  font-weight: 650;
-  letter-spacing: -0.005em;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
 .metrics-panel__body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 20px;
+  padding: 13px 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
 .expert-row {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 12px;
-  border-radius: var(--radius-md);
-  background: var(--surface-soft);
-  border: 1px solid var(--border);
+  gap: 10px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f7f8ff 0%, #fbfaff 100%);
+  border: 1px solid #e7e9f8;
 }
 
 .expert-row__avatar {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  background: linear-gradient(135deg, var(--accent), #7c3aed);
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #4f46e5, #7c3aed);
   color: #fff;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   flex-shrink: 0;
-  box-shadow: 0 5px 12px rgba(79, 70, 229, 0.24);
+  box-shadow: 0 6px 14px -6px rgba(79, 70, 229, 0.42);
 }
 
 .expert-row__text {
@@ -152,7 +152,7 @@ const metrics = computed(() => props.task.metrics)
 }
 
 .expert-row__name {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--text);
   white-space: nowrap;
@@ -163,25 +163,34 @@ const metrics = computed(() => props.task.metrics)
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .stat-tile {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 11px 12px;
-  border-radius: var(--radius-md);
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02);
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.stat-tile:hover {
+  border-color: #d6dfed;
+  box-shadow: 0 8px 18px -14px rgba(15, 23, 42, 0.28);
 }
 
 .stat-tile__icon {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
   flex-shrink: 0;
 }
 
@@ -196,13 +205,13 @@ const metrics = computed(() => props.task.metrics)
 }
 
 .stat-tile__label {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--text-muted);
-  line-height: 1.3;
+  line-height: 1.25;
 }
 
 .stat-tile__value {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 700;
   line-height: 1.25;
   color: var(--text);
@@ -210,10 +219,10 @@ const metrics = computed(() => props.task.metrics)
 }
 
 .token-card {
-  padding: 14px;
-  border-radius: var(--radius-md);
+  padding: 11px 12px;
+  border-radius: 12px;
   border: 1px solid var(--border);
-  background: var(--surface-soft);
+  background: linear-gradient(180deg, #fbfcfd 0%, #f6f8fa 100%);
 }
 
 .token-card__head {
@@ -239,9 +248,9 @@ const metrics = computed(() => props.task.metrics)
 }
 
 .token-card__value {
-  margin: 10px 0 9px;
+  margin: 7px 0 7px;
   font-family: var(--font-mono);
-  font-size: 26px;
+  font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text);
@@ -265,18 +274,18 @@ const metrics = computed(() => props.task.metrics)
 
 .metrics-panel__footer {
   margin-top: auto;
-  padding: 16px 20px 18px;
+  padding: 12px 16px 14px;
   border-top: 1px solid var(--border);
-  background: var(--surface-soft);
+  background: linear-gradient(180deg, #fbfcfd, #f8f9fc);
 }
 
 .expert-link-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 7px;
   width: 100%;
-  height: 42px;
+  height: 38px;
   border-radius: var(--radius-pill);
   font-size: 13.5px;
   font-weight: 650;

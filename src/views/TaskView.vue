@@ -64,7 +64,7 @@ watch(
   min-width: 0;
   min-height: 0;
   display: flex;
-  gap: 20px;
+  gap: 16px;
 }
 
 .task-view__main {
@@ -76,7 +76,7 @@ watch(
 }
 
 .rail {
-  width: 300px;
+  width: 292px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -85,10 +85,10 @@ watch(
 
 .task-skeleton {
   flex: 1;
-  padding: 32px 28px;
+  padding: 22px 20px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
 }
 
 .task-skeleton__line {
@@ -107,8 +107,8 @@ watch(
 
 .task-empty {
   margin: auto;
-  padding: 36px 44px;
-  max-width: 440px;
+  padding: 40px 48px;
+  max-width: 460px;
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -168,8 +168,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(15, 23, 42, 0.42);
-  backdrop-filter: blur(4px);
+  background: rgba(15, 23, 42, 0.46);
+  backdrop-filter: blur(6px);
   animation: overlay-in 0.16s ease both;
 }
 
@@ -178,8 +178,8 @@ onBeforeUnmount(() => {
   max-height: calc(100vh - 48px);
   overflow-y: auto;
   background: var(--surface);
-  border-radius: 20px;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+  border-radius: 22px;
+  box-shadow: 0 28px 70px -16px rgba(15, 23, 42, 0.42);
   animation: modal-in 0.2s ease both;
 }
 
@@ -191,23 +191,23 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 22px 24px 16px;
+  padding: 15px 20px 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  border-radius: 20px 20px 0 0;
+  border-radius: 22px 22px 0 0;
 }
 
 .expert-modal__header h2 {
-  margin-top: 2px;
-  font-size: 18px;
+  margin-top: 1px;
+  font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 
 .expert-modal__subtitle {
-  margin-top: 5px;
-  font-size: 12.5px;
-  line-height: 1.55;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.48;
   color: var(--text-muted);
 }
 
@@ -232,10 +232,10 @@ onBeforeUnmount(() => {
 }
 
 .expert-modal__body {
-  padding: 20px 24px 22px;
+  padding: 14px 20px 16px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
 .field {
@@ -259,12 +259,12 @@ onBeforeUnmount(() => {
 
 .field__input {
   width: 100%;
-  height: 40px;
-  padding: 0 12px;
+  height: 36px;
+  padding: 0 11px;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--surface);
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--text);
   outline: none;
   transition:
@@ -274,9 +274,9 @@ onBeforeUnmount(() => {
 
 .field__textarea {
   height: auto;
-  min-height: 104px;
-  padding: 10px 12px;
-  line-height: 1.55;
+  min-height: 86px;
+  padding: 8px 10px;
+  line-height: 1.5;
   resize: vertical;
 }
 
@@ -318,13 +318,13 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
-  padding-top: 6px;
+  gap: 8px;
+  padding-top: 4px;
 }
 
 .expert-modal__cancel {
-  height: 40px;
-  padding: 0 16px;
+  height: 36px;
+  padding: 0 14px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
   background: var(--surface);

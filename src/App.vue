@@ -55,7 +55,7 @@ function retryInit() {
   min-width: 0;
   min-height: 0;
   display: flex;
-  padding: 20px 24px 24px;
+  padding: 18px 20px 20px;
   overflow: hidden;
 }
 
@@ -110,7 +110,7 @@ function retryInit() {
   }
 
   .app-main {
-    padding: 16px;
+    padding: 14px 14px 18px;
     overflow: visible;
   }
 }

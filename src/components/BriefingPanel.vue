@@ -373,31 +373,31 @@ function handleConfirm(): void {
 .ontology-card {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 18px 20px;
+  gap: 12px;
+  padding: 14px 16px;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 14px;
   background: var(--surface-soft);
 }
 
 .ontology-card__summary {
-  font-size: 13.5px;
-  line-height: 1.68;
+  font-size: 13px;
+  line-height: 1.6;
   color: var(--text-secondary);
 }
 
 .ontology-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .ontology-stat {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
   background: #fff;
   border: 1px solid var(--border);
 }
@@ -405,9 +405,9 @@ function handleConfirm(): void {
 .ontology-stat__icon {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: 27px;
+  height: 27px;
+  border-radius: 8px;
   flex-shrink: 0;
 }
 
@@ -433,15 +433,15 @@ function handleConfirm(): void {
 }
 
 .ontology-stat__value {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.2;
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
 .ontology-block__label {
-  margin-bottom: 9px;
+  margin-bottom: 7px;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.07em;
@@ -450,8 +450,8 @@ function handleConfirm(): void {
 }
 
 .ontology-empty {
-  font-size: 12.5px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--text-subtle);
 }
 
@@ -461,15 +461,15 @@ function handleConfirm(): void {
   padding: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 14px;
+  gap: 6px 12px;
 }
 
 .strength-list li {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  font-size: 13px;
-  line-height: 1.5;
+  gap: 7px;
+  font-size: 12.5px;
+  line-height: 1.45;
   color: var(--text-secondary);
 }
 
@@ -482,18 +482,18 @@ function handleConfirm(): void {
 .concept-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 6px;
 }
 
 .concept-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
+  gap: 5px;
+  padding: 4px 9px;
   border-radius: var(--radius-pill);
   background: #fff;
   border: 1px solid var(--border-strong);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -509,31 +509,31 @@ function handleConfirm(): void {
 .statement-tip {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 12px 15px;
-  border-radius: 13px;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 11px;
   background: #fffbeb;
   border: 1px solid #fde68a;
   color: #92400e;
-  font-size: 12.8px;
-  line-height: 1.6;
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 
 .statement-tip svg {
   color: #d97706;
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: 1px;
 }
 
 .statement-compare {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 
 .statement-card {
-  padding: 14px 16px;
-  border-radius: 14px;
+  padding: 11px 13px;
+  border-radius: 12px;
   border: 1px solid;
 }
 
@@ -550,9 +550,9 @@ function handleConfirm(): void {
 .statement-card__badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-  font-size: 11px;
+  gap: 5px;
+  margin-bottom: 6px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -567,8 +567,8 @@ function handleConfirm(): void {
 }
 
 .statement-card p {
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 
 .statement-card--good p {
@@ -581,7 +581,7 @@ function handleConfirm(): void {
 
 .recommended {
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 12px;
   overflow: hidden;
   background: #fff;
 }
@@ -589,11 +589,11 @@ function handleConfirm(): void {
 .recommended__head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 10px 14px;
+  gap: 6px;
+  padding: 8px 12px;
   background: var(--surface-soft);
   border-bottom: 1px solid var(--border);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -609,10 +609,10 @@ function handleConfirm(): void {
 .recommended__item {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 11px 14px;
-  font-size: 13px;
-  line-height: 1.55;
+  gap: 8px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
   color: var(--text-secondary);
   border-top: 1px solid var(--border);
 }

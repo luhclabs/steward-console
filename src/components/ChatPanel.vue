@@ -1,24 +1,73 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlertCircle, Loader2, Plug, Send, ShieldCheck, User, Wand2 } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  AtSign,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Plug,
+  Send,
+  Server,
+  ShieldCheck,
+  User,
+  Wand2,
+} from 'lucide-vue-next'
 import { useConsoleStore } from '@/stores/console'
-import type { ConnectorMetadata, ConnectorType, TaskDetail } from '@/types'
+import type {
+  ConnectorMetadata,
+  ConnectorType,
+  McpServer,
+  McpServerTransport,
+  TaskDetail,
+} from '@/types'
+
+type MentionCategory = 'connector' | 'mcp'
 
 interface MentionState {
   start: number
   end: number
   query: string
+  category: MentionCategory | null
 }
+
+interface ReferenceChip {
+  key: string
+  category: MentionCategory
+  id: string
+  name: string
+  meta: string
+}
+
+const mentionCategories: Array<{
+  key: MentionCategory
+  title: string
+  description: string
+  icon: typeof Plug
+}> = [
+  {
+    key: 'connector',
+    title: 'Connector Metadata',
+    description: 'Published company data sources',
+    icon: Plug,
+  },
+  {
+    key: 'mcp',
+    title: 'MCP Server',
+    description: 'Published internal tools and APIs',
+    icon: Server,
+  },
+]
 
 const props = defineProps<{
   task: TaskDetail
 }>()
 
 const store = useConsoleStore()
-const draft = ref('')
 const extracted = ref<string[]>([])
+const editorHasContent = ref(false)
 const scrollEl = ref<HTMLElement | null>(null)
-const textareaEl = ref<HTMLTextAreaElement | null>(null)
+const editorEl = ref<HTMLElement | null>(null)
 const mentionListEl = ref<HTMLElement | null>(null)
 const mention = ref<MentionState | null>(null)
 const activeIndex = ref(0)
@@ -27,38 +76,125 @@ let blurTimer: number | undefined
 
 const sending = computed(() => Boolean(store.sendingTaskIds[props.task.summary.id]))
 const sendError = computed(() => store.sendErrors[props.task.summary.id] ?? null)
-const canSend = computed(() => draft.value.trim().length > 0 && !sending.value)
+const canSend = computed(() => editorHasContent.value && !sending.value)
 const extracting = computed(() => Boolean(store.extractingTaskIds[props.task.summary.id]))
 const extractError = computed(() => store.extractErrors[props.task.summary.id] ?? null)
 
 const publishedConnectors = computed(() =>
   store.connectors.filter((connector) => connector.published),
 )
+const publishedMcpServers = computed(() =>
+  store.mcpServers.filter((server) => server.published),
+)
+
+const filteredCategories = computed(() => {
+  const state = mention.value
+  if (!state || state.category) return []
+  const query = state.query.trim().toLowerCase()
+  if (!query) return mentionCategories
+  return mentionCategories.filter(
+    (category) =>
+      category.title.toLowerCase().includes(query) ||
+      category.description.toLowerCase().includes(query),
+  )
+})
+
 const filteredMentionConnectors = computed(() => {
   const state = mention.value
-  if (!state) return []
+  if (!state || state.category !== 'connector') return []
   const query = state.query.trim().toLowerCase()
   if (!query) return publishedConnectors.value
   return publishedConnectors.value.filter(
     (connector) =>
       connector.name.toLowerCase().includes(query) ||
-      connector.id.toLowerCase().includes(query),
+      connector.id.toLowerCase().includes(query) ||
+      connectorTypeLabel(connector.type).toLowerCase().includes(query),
   )
 })
-const mentionOpen = computed(() => mention.value !== null)
-const mentionLoading = computed(() => store.connectorsLoading && !store.connectorsLoaded)
-const mentionLoadError = computed(() =>
-  !store.connectorsLoaded ? store.connectorsError : null,
-)
-const activeMentionOptionId = computed(() => {
-  const connector = filteredMentionConnectors.value[activeIndex.value]
-  return connector ? `mention-option-${connector.id}` : undefined
+
+const filteredMcpServers = computed(() => {
+  const state = mention.value
+  if (!state || state.category !== 'mcp') return []
+  const query = state.query.trim().toLowerCase()
+  if (!query) return publishedMcpServers.value
+  return publishedMcpServers.value.filter(
+    (server) =>
+      server.name.toLowerCase().includes(query) ||
+      server.id.toLowerCase().includes(query) ||
+      server.description.toLowerCase().includes(query) ||
+      server.tools.some((tool) => tool.name.toLowerCase().includes(query)),
+  )
 })
+
+const mentionOpen = computed(() => mention.value !== null)
+const mentionLoading = computed(() => {
+  const category = mention.value?.category
+  if (category === 'connector') return store.connectorsLoading && !store.connectorsLoaded
+  if (category === 'mcp') return store.mcpServersLoading && !store.mcpServersLoaded
+  return false
+})
+const mentionLoadError = computed(() => {
+  const category = mention.value?.category
+  if (category === 'connector' && !store.connectorsLoaded) return store.connectorsError
+  if (category === 'mcp' && !store.mcpServersLoaded) return store.mcpServersError
+  return null
+})
+const mentionOptionCount = computed(() => {
+  const state = mention.value
+  if (!state) return 0
+  if (!state.category) return filteredCategories.value.length
+  if (state.category === 'connector') return filteredMentionConnectors.value.length
+  return filteredMcpServers.value.length
+})
+const activeMentionOptionId = computed(() => {
+  const state = mention.value
+  if (!state) return undefined
+  if (!state.category) {
+    const category = filteredCategories.value[activeIndex.value]
+    return category ? `mention-category-${category.key}` : undefined
+  }
+  if (state.category === 'connector') {
+    const connector = filteredMentionConnectors.value[activeIndex.value]
+    return connector ? `mention-option-${connector.id}` : undefined
+  }
+  const server = filteredMcpServers.value[activeIndex.value]
+  return server ? `mention-option-mcp-${server.id}` : undefined
+})
+
+interface MessagePart {
+  type: 'text' | 'link'
+  text: string
+  href?: string
+}
+
+function linkifyParts(content: string): MessagePart[] {
+  const parts: MessagePart[] = []
+  const pattern = /(https?:\/\/[^\s]+)/g
+  let lastIndex = 0
+  for (const match of content.matchAll(pattern)) {
+    const index = match.index ?? 0
+    if (index > lastIndex) {
+      parts.push({ type: 'text', text: content.slice(lastIndex, index) })
+    }
+    parts.push({ type: 'link', text: match[0], href: match[0] })
+    lastIndex = index + match[0].length
+  }
+  if (lastIndex < content.length) {
+    parts.push({ type: 'text', text: content.slice(lastIndex) })
+  }
+  return parts.length > 0 ? parts : [{ type: 'text', text: content }]
+}
 
 function connectorTypeLabel(type: ConnectorType): string {
   if (type === 'collibra') return 'Collibra'
   if (type === 'mariadb') return 'MariaDB'
   return 'PostgreSQL'
+}
+
+function transportLabel(transport: McpServerTransport): string {
+  if (transport === 'http') return 'Streamable HTTP'
+  if (transport === 'sse') return 'SSE'
+  return 'Stdio'
 }
 
 async function scrollToBottom(): Promise<void> {
@@ -67,16 +203,162 @@ async function scrollToBottom(): Promise<void> {
   if (el) el.scrollTop = el.scrollHeight
 }
 
-function resizeTextarea(): void {
-  const el = textareaEl.value
-  if (!el) return
-  el.style.height = 'auto'
-  el.style.height = `${Math.min(el.scrollHeight, 140)}px`
+function ensureMentionData(category?: MentionCategory): void {
+  if (!category || category === 'connector') {
+    if (!store.connectorsLoaded && !store.connectorsLoading) {
+      void store.ensureConnectors()
+    }
+  }
+  if (!category || category === 'mcp') {
+    if (!store.mcpServersLoaded && !store.mcpServersLoading) {
+      void store.ensureMcpServers()
+    }
+  }
 }
 
-function syncMentionState(el: HTMLTextAreaElement): void {
-  const caret = el.selectionStart ?? el.value.length
-  const before = el.value.slice(0, caret)
+function retryMentionLoad(): void {
+  if (mention.value?.category === 'mcp') {
+    void store.ensureMcpServers(true)
+  } else {
+    void store.ensureConnectors(true)
+  }
+}
+
+/* Rich-text editor helpers */
+function serializeNode(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ''
+  if (node.nodeType !== Node.ELEMENT_NODE) return ''
+  const el = node as HTMLElement
+  if (el.classList.contains('reference-chip')) {
+    const category = el.dataset.refCategory
+    const name = el.dataset.refName ?? ''
+    const id = el.dataset.refId ?? ''
+    return category === 'connector'
+      ? `@Connector "${name}" (${id})`
+      : `@MCP Server "${name}" (${id})`
+  }
+  if (el.tagName === 'BR') return '\n'
+  return Array.from(el.childNodes).map(serializeNode).join('')
+}
+
+function serializeEditorContent(editor: HTMLElement): string {
+  return Array.from(editor.childNodes).map(serializeNode).join('')
+}
+
+function serializeFragment(fragment: DocumentFragment): string {
+  return Array.from(fragment.childNodes).map(serializeNode).join('')
+}
+
+function getTextBeforeCaret(editor: HTMLElement): string {
+  const selection = window.getSelection()
+  if (!selection || !selection.rangeCount || !selection.anchorNode) return ''
+  if (!editor.contains(selection.anchorNode)) return ''
+  const range = document.createRange()
+  range.setStart(editor, 0)
+  range.setEnd(selection.anchorNode, selection.anchorOffset)
+  return serializeFragment(range.cloneContents())
+}
+
+function updateEditorState(): void {
+  const editor = editorEl.value
+  if (!editor) return
+  editorHasContent.value = serializeEditorContent(editor).trim().length > 0
+}
+
+function getCaretTextPosition(editor: HTMLElement): { node: Text; offset: number } | null {
+  const selection = window.getSelection()
+  if (!selection || !selection.rangeCount || !selection.anchorNode) return null
+  const { anchorNode, anchorOffset } = selection
+  if (!editor.contains(anchorNode)) return null
+  if (anchorNode.nodeType === Node.TEXT_NODE) {
+    return { node: anchorNode as Text, offset: anchorOffset }
+  }
+  if (anchorNode.nodeType === Node.ELEMENT_NODE && anchorOffset > 0) {
+    const previous = anchorNode.childNodes[anchorOffset - 1]
+    if (previous?.nodeType === Node.TEXT_NODE) {
+      return { node: previous as Text, offset: previous.textContent?.length ?? 0 }
+    }
+  }
+  return null
+}
+
+function deleteCharsBeforeCaret(editor: HTMLElement, count: number): void {
+  if (count <= 0) return
+  const position = getCaretTextPosition(editor)
+  if (!position) return
+  const start = position.offset - count
+  if (start < 0) return
+  const range = document.createRange()
+  range.setStart(position.node, start)
+  range.setEnd(position.node, position.offset)
+  range.deleteContents()
+  const collapsed = document.createRange()
+  collapsed.setStart(position.node, start)
+  collapsed.collapse(true)
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(collapsed)
+}
+
+function insertTextAtCaret(text: string): void {
+  const selection = window.getSelection()
+  if (!selection || !selection.rangeCount) return
+  const range = selection.getRangeAt(0)
+  range.deleteContents()
+  const node = document.createTextNode(text)
+  range.insertNode(node)
+  const after = document.createRange()
+  after.setStart(node, node.data.length)
+  after.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(after)
+}
+
+function createChipElement(reference: ReferenceChip): HTMLSpanElement {
+  const chip = document.createElement('span')
+  chip.className = `reference-chip reference-chip--${reference.category}`
+  chip.contentEditable = 'false'
+  chip.dataset.refKey = reference.key
+  chip.dataset.refCategory = reference.category
+  chip.dataset.refId = reference.id
+  chip.dataset.refName = reference.name
+  chip.title = `${reference.name} · ${reference.meta}`
+
+  const name = document.createElement('span')
+  name.className = 'reference-chip__name'
+  name.textContent = reference.name
+
+  const id = document.createElement('code')
+  id.className = 'reference-chip__id'
+  id.textContent = reference.id
+
+  const remove = document.createElement('button')
+  remove.type = 'button'
+  remove.className = 'reference-chip__remove'
+  remove.contentEditable = 'false'
+  remove.setAttribute('aria-label', `Remove reference ${reference.name}`)
+  remove.textContent = '×'
+
+  chip.append(name, id, remove)
+  return chip
+}
+
+function currentMentionSnapshot(category: MentionCategory | null): MentionState | null {
+  const editor = editorEl.value
+  if (!editor) return null
+  const before = getTextBeforeCaret(editor)
+  const atIndex = before.lastIndexOf('@')
+  if (atIndex === -1) return null
+  return {
+    start: atIndex,
+    end: before.length,
+    query: before.slice(atIndex + 1),
+    category,
+  }
+}
+
+function syncMentionState(editor: HTMLElement): void {
+  const before = getTextBeforeCaret(editor)
   const atIndex = before.lastIndexOf('@')
 
   if (atIndex === -1) {
@@ -85,37 +367,57 @@ function syncMentionState(el: HTMLTextAreaElement): void {
   }
 
   const charBefore = atIndex > 0 ? before[atIndex - 1] : ''
-  if (charBefore && !/\s/.test(charBefore)) {
+  if (charBefore && !/[\s\uFFFC]/.test(charBefore)) {
     mention.value = null
     return
   }
 
   const query = before.slice(atIndex + 1)
-  if (/\s/.test(query)) {
+  if (/[\s\uFFFC]/.test(query)) {
     mention.value = null
     return
   }
 
-  const wasOpen = mention.value !== null
-  mention.value = { start: atIndex, end: caret, query }
+  const previous = mention.value
+  const wasOpen = previous !== null
+  const category = previous && previous.start === atIndex ? previous.category : null
+  mention.value = { start: atIndex, end: before.length, query, category }
 
   if (!wasOpen) {
     activeIndex.value = 0
-    if (!store.connectorsLoaded && !store.connectorsLoading) {
-      void store.ensureConnectors()
-    }
+    ensureMentionData()
   }
 }
 
-function handleInput(): void {
-  resizeTextarea()
-  const el = textareaEl.value
-  if (el) syncMentionState(el)
+function replaceMentionTokenWith(text: string): boolean {
+  const editor = editorEl.value
+  const state = mention.value
+  if (!editor || !state) return false
+  deleteCharsBeforeCaret(editor, 1 + state.query.length)
+  insertTextAtCaret(text)
+  editor.focus()
+  return true
 }
 
-function handleTextareaClick(): void {
-  const el = textareaEl.value
-  if (el) syncMentionState(el)
+function handleInput(): void {
+  updateEditorState()
+  const editor = editorEl.value
+  if (editor) syncMentionState(editor)
+}
+
+function handleEditorClick(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null
+  const removeButton = target?.closest('.reference-chip__remove')
+  if (removeButton) {
+    event.preventDefault()
+    event.stopPropagation()
+    removeButton.closest('.reference-chip')?.remove()
+    updateEditorState()
+    editorEl.value?.focus()
+    return
+  }
+  const editor = editorEl.value
+  if (editor) syncMentionState(editor)
 }
 
 function handleBlur(): void {
@@ -125,71 +427,148 @@ function handleBlur(): void {
   }, 120)
 }
 
-function selectConnector(connector: ConnectorMetadata): void {
-  const el = textareaEl.value
+function chooseCategory(category: MentionCategory): void {
+  if (!replaceMentionTokenWith('@')) return
+  mention.value = currentMentionSnapshot(category)
+  activeIndex.value = 0
+  ensureMentionData(category)
+}
+
+function backToCategories(): void {
+  const editor = editorEl.value
   const state = mention.value
-  if (!el || !state) return
+  if (!editor || !state || !state.category) return
+  if (!replaceMentionTokenWith('@')) return
+  mention.value = currentMentionSnapshot(null)
+  activeIndex.value = 0
+}
 
-  const end = el.selectionStart ?? state.end
-  const token = `@${connector.name} (${connector.id}) `
-  const before = draft.value.slice(0, state.start)
-  const after = draft.value.slice(end)
-  draft.value = `${before}${token}${after}`
-  const caret = before.length + token.length
+function insertReference(reference: ReferenceChip): void {
+  const editor = editorEl.value
+  const state = mention.value
+  if (!editor || !state) return
+  deleteCharsBeforeCaret(editor, 1 + state.query.length)
 
+  const selection = window.getSelection()
+  if (!selection || !selection.rangeCount) return
+  const range = selection.getRangeAt(0)
+  const chip = createChipElement(reference)
+  range.insertNode(chip)
+
+  const spacer = document.createTextNode('')
+  chip.parentNode?.insertBefore(spacer, chip.nextSibling)
+  const after = document.createRange()
+  after.setStart(spacer, 0)
+  after.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(after)
+
+  editor.focus()
   mention.value = null
   activeIndex.value = 0
+  updateEditorState()
+}
 
-  void nextTick(() => {
-    el.focus()
-    el.setSelectionRange(caret, caret)
-    resizeTextarea()
+function selectConnector(connector: ConnectorMetadata): void {
+  insertReference({
+    key: `connector:${connector.id}`,
+    category: 'connector',
+    id: connector.id,
+    name: connector.name,
+    meta: connectorTypeLabel(connector.type),
   })
+}
+
+function selectMcpServer(server: McpServer): void {
+  insertReference({
+    key: `mcp:${server.id}`,
+    category: 'mcp',
+    id: server.id,
+    name: server.name,
+    meta: `${transportLabel(server.transport)} · ${server.tools.length} APIs`,
+  })
+}
+
+function confirmActiveMention(): void {
+  const state = mention.value
+  if (!state) return
+  if (!state.category) {
+    const category = filteredCategories.value[activeIndex.value]
+    if (category) chooseCategory(category.key)
+    return
+  }
+  if (state.category === 'connector') {
+    const connector = filteredMentionConnectors.value[activeIndex.value]
+    if (connector) selectConnector(connector)
+    return
+  }
+  const server = filteredMcpServers.value[activeIndex.value]
+  if (server) selectMcpServer(server)
 }
 
 async function handleSend(): Promise<void> {
   if (!canSend.value) return
-  const content = draft.value
-  draft.value = ''
+  const editor = editorEl.value
+  const content = editor ? serializeEditorContent(editor).trim() : ''
+  if (!content) return
+
+  if (editor) editor.innerHTML = ''
+  editorHasContent.value = false
   mention.value = null
   activeIndex.value = 0
   await nextTick()
-  resizeTextarea()
   await store.sendMessage(props.task.summary.id, content)
 }
 
 function handleKeydown(event: KeyboardEvent): void {
   if (mention.value) {
-    const items = filteredMentionConnectors.value
-    if (event.key === 'ArrowDown' && items.length > 0) {
+    const count = mentionOptionCount.value
+    if (event.key === 'ArrowDown' && count > 0) {
       event.preventDefault()
-      activeIndex.value = (activeIndex.value + 1) % items.length
+      activeIndex.value = (activeIndex.value + 1) % count
       return
     }
-    if (event.key === 'ArrowUp' && items.length > 0) {
+    if (event.key === 'ArrowUp' && count > 0) {
       event.preventDefault()
-      activeIndex.value = (activeIndex.value - 1 + items.length) % items.length
+      activeIndex.value = (activeIndex.value - 1 + count) % count
       return
     }
     if (event.key === 'Escape') {
       event.preventDefault()
       mention.value = null
+      activeIndex.value = 0
       return
     }
     if (
-      (event.key === 'Tab' ||
-        (event.key === 'Enter' && !event.shiftKey && !event.isComposing)) &&
-      items.length > 0
+      mention.value.category &&
+      mention.value.query === '' &&
+      (event.key === 'Backspace' || event.key === 'ArrowLeft')
     ) {
       event.preventDefault()
-      selectConnector(items[activeIndex.value])
+      backToCategories()
+      return
+    }
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault()
+      if (count > 0) confirmActiveMention()
+      return
+    }
+    if (event.key === 'Tab' && count > 0) {
+      event.preventDefault()
+      confirmActiveMention()
       return
     }
   }
 
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+  if (event.key === 'Enter' && !event.isComposing) {
     event.preventDefault()
-    void handleSend()
+    if (event.shiftKey) {
+      mention.value = null
+      insertTextAtCaret('\n')
+      updateEditorState()
+    } else {
+      void handleSend()
+    }
   }
 }
 
@@ -208,14 +587,14 @@ watch(
 )
 
 watch(
-  () => mention.value?.query,
+  () => [mention.value?.query, mention.value?.category],
   () => {
     activeIndex.value = 0
   },
 )
 
-watch(filteredMentionConnectors, (items) => {
-  if (activeIndex.value >= items.length) {
+watch(mentionOptionCount, (count) => {
+  if (activeIndex.value >= count) {
     activeIndex.value = 0
   }
 })
@@ -229,7 +608,8 @@ watch(activeIndex, async (index) => {
 watch(
   () => props.task.summary.id,
   () => {
-    draft.value = ''
+    if (editorEl.value) editorEl.value.innerHTML = ''
+    editorHasContent.value = false
     extracted.value = []
     mention.value = null
     activeIndex.value = 0
@@ -262,7 +642,18 @@ onBeforeUnmount(() => {
           </span>
           <span class="message__role">{{ message.role }}</span>
         </div>
-        <div class="message__bubble">{{ message.content }}</div>
+        <div class="message__bubble">
+          <template v-for="(part, index) in linkifyParts(message.content)" :key="index">
+            <a
+              v-if="part.type === 'link'"
+              :href="part.href"
+              class="message__link"
+              target="_blank"
+              rel="noopener noreferrer"
+            >{{ part.text }}</a>
+            <template v-else>{{ part.text }}</template>
+          </template>
+        </div>
       </div>
 
       <div v-if="sending" class="message message--agent" aria-label="Agent is typing">
@@ -297,99 +688,231 @@ onBeforeUnmount(() => {
       <div class="composer-shell">
         <div v-if="mention" class="mention-list" @mousedown.prevent>
           <div class="mention-list__header">
-            <span class="mention-list__header-title">
-              <Plug :size="13" />
-              Reference a connector
+            <div class="mention-list__head-left">
+              <button
+                v-if="mention.category"
+                type="button"
+                class="mention-back"
+                @click="backToCategories"
+              >
+                <ChevronLeft :size="13" />
+                Back
+              </button>
+              <span class="mention-list__header-title">
+                <component
+                  :is="
+                    mention.category === 'connector'
+                      ? Plug
+                      : mention.category === 'mcp'
+                        ? Server
+                        : AtSign
+                  "
+                  :size="13"
+                />
+                {{
+                  mention.category === 'connector'
+                    ? 'Reference a connector'
+                    : mention.category === 'mcp'
+                      ? 'Reference an MCP server'
+                      : 'Reference a source'
+                }}
+              </span>
+            </div>
+            <span class="mention-list__hint">
+              {{
+                mention.category
+                  ? '↑↓ navigate · Enter select · Esc close'
+                  : '↑↓ navigate · Enter open · Esc close'
+              }}
             </span>
-            <span class="mention-list__hint">↑↓ navigate · Enter select · Esc close</span>
           </div>
 
-          <div v-if="mentionLoading" class="mention-list__state">
-            <Loader2 :size="14" class="spin" />
-            Loading connectors…
-          </div>
-          <div v-else-if="mentionLoadError" class="mention-list__state">
-            <AlertCircle :size="14" />
-            <span>Unable to load connectors.</span>
-            <button
-              type="button"
-              class="mention-list__retry"
-              @click="store.ensureConnectors(true)"
+          <template v-if="!mention.category">
+            <div v-if="filteredCategories.length === 0" class="mention-list__state">
+              <span>No reference categories match “{{ mention.query }}”.</span>
+            </div>
+            <div
+              v-else
+              id="mention-listbox"
+              ref="mentionListEl"
+              class="mention-list__items"
+              role="listbox"
+              aria-label="Reference categories"
             >
-              Retry
-            </button>
-          </div>
-          <div v-else-if="filteredMentionConnectors.length === 0" class="mention-list__state">
-            <span v-if="publishedConnectors.length === 0">
-              No published connectors yet. Publish connectors in Connector Metadata first.
-            </span>
-            <span v-else>No published connectors match “{{ mention.query }}”.</span>
-          </div>
-          <div
-            v-else
-            id="mention-listbox"
-            ref="mentionListEl"
-            class="mention-list__items"
-            role="listbox"
-            aria-label="Published connectors"
-          >
-            <button
-              v-for="(connector, index) in filteredMentionConnectors"
-              :id="`mention-option-${connector.id}`"
-              :key="connector.id"
-              type="button"
-              role="option"
-              class="mention-item"
-              :class="{ 'is-active': index === activeIndex }"
-              :aria-selected="index === activeIndex"
-              @mouseenter="activeIndex = index"
-              @mousedown.prevent="selectConnector(connector)"
-            >
-              <span
-                class="mention-item__avatar"
-                :class="`mention-avatar--${connector.type}`"
-                aria-hidden="true"
+              <button
+                v-for="(category, index) in filteredCategories"
+                :id="`mention-category-${category.key}`"
+                :key="category.key"
+                type="button"
+                role="option"
+                class="mention-item mention-category"
+                :class="{ 'is-active': index === activeIndex }"
+                :aria-selected="index === activeIndex"
+                @mouseenter="activeIndex = index"
+                @mousedown.prevent="chooseCategory(category.key)"
               >
-                {{ connector.name.charAt(0).toUpperCase() }}
+                <span
+                  class="mention-category__icon"
+                  :class="`mention-category__icon--${category.key}`"
+                  aria-hidden="true"
+                >
+                  <component :is="category.icon" :size="16" />
+                </span>
+                <span class="mention-item__body">
+                  <span class="mention-item__name">{{ category.title }}</span>
+                  <span class="mention-item__sub">{{ category.description }}</span>
+                </span>
+                <ChevronRight :size="15" class="mention-category__arrow" aria-hidden="true" />
+              </button>
+            </div>
+          </template>
+
+          <template v-else-if="mention.category === 'connector'">
+            <div v-if="mentionLoading" class="mention-list__state">
+              <Loader2 :size="14" class="spin" />
+              Loading connectors…
+            </div>
+            <div v-else-if="mentionLoadError" class="mention-list__state">
+              <AlertCircle :size="14" />
+              <span>Unable to load connectors.</span>
+              <button type="button" class="mention-list__retry" @click="retryMentionLoad">
+                Retry
+              </button>
+            </div>
+            <div v-else-if="filteredMentionConnectors.length === 0" class="mention-list__state">
+              <span v-if="publishedConnectors.length === 0">
+                No published connectors yet. Publish connectors in Connector Metadata first.
               </span>
-              <span class="mention-item__body">
-                <span class="mention-item__top">
-                  <span class="mention-item__name">{{ connector.name }}</span>
-                  <span class="mention-item__type" :class="`mention-type--${connector.type}`">
-                    {{ connectorTypeLabel(connector.type) }}
+              <span v-else>No published connectors match “{{ mention.query }}”.</span>
+            </div>
+            <div
+              v-else
+              id="mention-listbox"
+              ref="mentionListEl"
+              class="mention-list__items"
+              role="listbox"
+              aria-label="Published connectors"
+            >
+              <button
+                v-for="(connector, index) in filteredMentionConnectors"
+                :id="`mention-option-${connector.id}`"
+                :key="connector.id"
+                type="button"
+                role="option"
+                class="mention-item"
+                :class="{ 'is-active': index === activeIndex }"
+                :aria-selected="index === activeIndex"
+                @mouseenter="activeIndex = index"
+                @mousedown.prevent="selectConnector(connector)"
+              >
+                <span
+                  class="mention-item__avatar"
+                  :class="`mention-avatar--${connector.type}`"
+                  aria-hidden="true"
+                >
+                  {{ connector.name.charAt(0).toUpperCase() }}
+                </span>
+                <span class="mention-item__body">
+                  <span class="mention-item__top">
+                    <span class="mention-item__name">{{ connector.name }}</span>
+                    <span class="mention-item__type" :class="`mention-type--${connector.type}`">
+                      {{ connectorTypeLabel(connector.type) }}
+                    </span>
+                  </span>
+                  <span class="mention-item__bottom">
+                    <code class="mention-item__id">{{ connector.id }}</code>
+                    <span class="mention-item__sep" aria-hidden="true">·</span>
+                    <span class="mention-item__layer">
+                      {{ connector.visibleLayer === 'schema' ? 'Schema layer' : 'Data layer' }}
+                    </span>
                   </span>
                 </span>
-                <span class="mention-item__bottom">
-                  <code class="mention-item__id">{{ connector.id }}</code>
-                  <span class="mention-item__sep" aria-hidden="true">·</span>
-                  <span class="mention-item__layer">
-                    {{ connector.visibleLayer === 'schema' ? 'Schema layer' : 'Data layer' }}
+              </button>
+            </div>
+          </template>
+
+          <template v-else>
+            <div v-if="mentionLoading" class="mention-list__state">
+              <Loader2 :size="14" class="spin" />
+              Loading MCP servers…
+            </div>
+            <div v-else-if="mentionLoadError" class="mention-list__state">
+              <AlertCircle :size="14" />
+              <span>Unable to load MCP servers.</span>
+              <button type="button" class="mention-list__retry" @click="retryMentionLoad">
+                Retry
+              </button>
+            </div>
+            <div v-else-if="filteredMcpServers.length === 0" class="mention-list__state">
+              <span v-if="publishedMcpServers.length === 0">
+                No published MCP servers yet. Publish servers in MCP Server first.
+              </span>
+              <span v-else>No published MCP servers match “{{ mention.query }}”.</span>
+            </div>
+            <div
+              v-else
+              id="mention-listbox"
+              ref="mentionListEl"
+              class="mention-list__items"
+              role="listbox"
+              aria-label="Published MCP servers"
+            >
+              <button
+                v-for="(server, index) in filteredMcpServers"
+                :id="`mention-option-mcp-${server.id}`"
+                :key="server.id"
+                type="button"
+                role="option"
+                class="mention-item"
+                :class="{ 'is-active': index === activeIndex }"
+                :aria-selected="index === activeIndex"
+                @mouseenter="activeIndex = index"
+                @mousedown.prevent="selectMcpServer(server)"
+              >
+                <span class="mention-item__avatar mention-avatar--mcp" aria-hidden="true">
+                  <Server :size="15" />
+                </span>
+                <span class="mention-item__body">
+                  <span class="mention-item__top">
+                    <span class="mention-item__name">{{ server.name }}</span>
+                    <span class="mention-item__type mention-type--mcp">
+                      {{ transportLabel(server.transport) }}
+                    </span>
+                  </span>
+                  <span class="mention-item__bottom">
+                    <code class="mention-item__id">{{ server.id }}</code>
+                    <span class="mention-item__sep" aria-hidden="true">·</span>
+                    <span class="mention-item__layer">{{ server.tools.length }} APIs</span>
                   </span>
                 </span>
-              </span>
-            </button>
-          </div>
+              </button>
+            </div>
+          </template>
         </div>
 
         <div class="composer">
-          <textarea
-            ref="textareaEl"
-            v-model="draft"
-            class="composer__input"
-            rows="1"
-            placeholder="Ask about this task..."
-            aria-label="Message"
-            role="combobox"
-            aria-autocomplete="list"
-            :aria-expanded="mentionOpen"
-            :aria-controls="mentionOpen ? 'mention-listbox' : undefined"
-            :aria-activedescendant="activeMentionOptionId"
-            :disabled="sending"
-            @input="handleInput"
-            @keydown="handleKeydown"
-            @click="handleTextareaClick"
-            @blur="handleBlur"
-          ></textarea>
+          <div class="composer__field">
+            <div
+              ref="editorEl"
+              class="composer__input"
+              :class="{ 'is-empty': !editorHasContent, 'is-disabled': sending }"
+              :contenteditable="sending ? 'false' : 'true'"
+              role="combobox"
+              aria-label="Message"
+              aria-autocomplete="list"
+              aria-multiline="true"
+              :aria-expanded="mentionOpen"
+              :aria-controls="mentionOpen ? 'mention-listbox' : undefined"
+              :aria-activedescendant="activeMentionOptionId"
+              :aria-disabled="sending"
+              data-placeholder="Ask about this task..."
+              spellcheck="false"
+              @input="handleInput"
+              @keydown="handleKeydown"
+              @click="handleEditorClick"
+              @blur="handleBlur"
+            ></div>
+          </div>
           <button
             type="button"
             class="composer__send"
@@ -403,7 +926,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="composer-meta">
         <p class="composer__hint">
-          Enter to send · Shift + Enter for a new line · @ to reference a connector
+          Enter to send · Shift + Enter for a new line · @ to reference a connector or MCP server
         </p>
         <div class="composer-meta__actions">
           <span v-if="extractError" class="extract-error" role="alert">{{ extractError }}</span>
@@ -443,16 +966,16 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 26px 26px 12px;
+  padding: 18px 22px 10px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 15px;
 }
 
 .message {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 5px;
   max-width: 82%;
   animation: message-in 0.28s ease both;
 }
@@ -480,8 +1003,8 @@ onBeforeUnmount(() => {
 .avatar {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 21px;
+  height: 21px;
   border-radius: 50%;
   flex-shrink: 0;
 }
@@ -513,27 +1036,44 @@ onBeforeUnmount(() => {
 }
 
 .message__bubble {
-  padding: 13px 17px;
-  font-size: 14px;
-  line-height: 1.65;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .message--agent .message__bubble {
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-bottom-left-radius: 6px;
-  border-radius: 4px 16px 16px 16px;
+  border: 1px solid #e3e8f1;
+  border-radius: 4px 15px 15px 15px;
   color: var(--text);
-  box-shadow: var(--shadow-xs);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 8px 20px -16px rgba(15, 23, 42, 0.22);
+}
+
+.message__link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+.message--agent .message__link {
+  color: var(--accent-strong);
+  font-weight: 550;
+}
+
+.message--agent .message__link:hover {
+  color: var(--accent);
 }
 
 .message--user .message__bubble {
-  background: linear-gradient(135deg, var(--accent), #6366f1);
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 58%, #7c3aed 100%);
   color: #fff;
-  border-radius: 16px 4px 16px 16px;
-  box-shadow: 0 6px 16px rgba(79, 70, 229, 0.22);
+  border-radius: 15px 4px 15px 15px;
+  box-shadow: 0 10px 22px -8px rgba(79, 70, 229, 0.42);
 }
 
 .message__bubble--typing {
@@ -560,17 +1100,17 @@ onBeforeUnmount(() => {
 }
 
 .composer-wrap {
-  padding: 12px 20px 16px;
-  border-top: 1px solid var(--border);
-  background: linear-gradient(180deg, rgba(248, 250, 252, 0.5), #ffffff 60%);
+  padding: 10px 16px 12px;
+  border-top: 1px solid rgba(230, 234, 242, 0.9);
+  background: linear-gradient(180deg, rgba(248, 250, 252, 0.65), #ffffff 58%);
 }
 
 .send-error {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin-bottom: 10px;
-  padding: 8px 12px;
+  gap: 6px;
+  margin-bottom: 7px;
+  padding: 6px 10px;
   border-radius: var(--radius-sm);
   background: var(--danger-soft);
   color: var(--danger);
@@ -586,13 +1126,15 @@ onBeforeUnmount(() => {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 6px);
   z-index: 30;
   overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.16);
+  border-radius: 16px;
+  box-shadow:
+    0 20px 44px -16px rgba(15, 23, 42, 0.28),
+    0 2px 6px rgba(15, 23, 42, 0.05);
   animation: mention-in 0.14s ease both;
 }
 
@@ -600,8 +1142,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 9px 12px;
+  gap: 8px;
+  padding: 7px 10px;
   background: var(--surface-soft);
   border-bottom: 1px solid var(--border);
   font-size: 11px;
@@ -611,10 +1153,45 @@ onBeforeUnmount(() => {
   color: var(--text-muted);
 }
 
+.mention-list__head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.mention-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0 6px 0 3px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+  flex-shrink: 0;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.mention-back:hover {
+  background: var(--accent-soft);
+  border-color: #c7d2fe;
+  color: var(--accent-strong);
+}
+
 .mention-list__header-title {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   color: var(--accent-strong);
 }
 
@@ -631,9 +1208,9 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 240px;
+  max-height: 210px;
   overflow-y: auto;
-  padding: 6px;
+  padding: 5px;
 }
 
 .mention-list__state {
@@ -670,9 +1247,9 @@ onBeforeUnmount(() => {
 .mention-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 7px 9px;
   border: none;
   border-radius: 10px;
   background: transparent;
@@ -682,6 +1259,52 @@ onBeforeUnmount(() => {
 
 .mention-item.is-active {
   background: var(--accent-soft);
+}
+
+.mention-category {
+  gap: 10px;
+  padding: 8px 10px;
+}
+
+.mention-category__icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+
+.mention-category__icon--connector {
+  background: #ecfeff;
+  color: #0891b2;
+}
+
+.mention-category__icon--mcp {
+  background: #ecfdf5;
+  color: #059669;
+}
+
+.mention-category__arrow {
+  flex-shrink: 0;
+  color: var(--text-subtle);
+  transition:
+    color 0.12s ease,
+    transform 0.12s ease;
+}
+
+.mention-category:hover .mention-category__arrow,
+.mention-category.is-active .mention-category__arrow {
+  color: var(--accent-strong);
+  transform: translateX(2px);
+}
+
+.mention-item__sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 
 .mention-item__avatar {
@@ -708,6 +1331,12 @@ onBeforeUnmount(() => {
 .mention-avatar--postgresql {
   background: #e0e7ff;
   color: #4338ca;
+}
+
+.mention-avatar--mcp {
+  background: #ecfdf5;
+  color: #059669;
+  border: 1px solid #d1fae5;
 }
 
 .mention-item__body {
@@ -757,6 +1386,11 @@ onBeforeUnmount(() => {
   color: #4338ca;
 }
 
+.mention-type--mcp {
+  background: #ecfdf5;
+  color: #047857;
+}
+
 .mention-item__bottom {
   display: flex;
   align-items: center;
@@ -788,12 +1422,14 @@ onBeforeUnmount(() => {
 .composer {
   display: flex;
   align-items: flex-end;
-  gap: 10px;
-  padding: 9px 10px 9px 16px;
+  gap: 8px;
+  padding: 7px 8px 7px 14px;
   border: 1px solid var(--border-strong);
-  border-radius: 16px;
+  border-radius: 15px;
   background: var(--surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 10px 26px -18px rgba(15, 23, 42, 0.24);
   transition:
     border-color 0.18s ease,
     box-shadow 0.18s ease;
@@ -801,51 +1437,154 @@ onBeforeUnmount(() => {
 
 .composer:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-ring);
+  box-shadow:
+    0 0 0 4px var(--accent-ring),
+    0 12px 28px -18px rgba(79, 70, 229, 0.35);
+}
+
+.composer__field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+:deep(.reference-chip) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 22px;
+  margin: 0 2px;
+  padding: 0 3px 0 6px;
+  border: 1px solid;
+  border-radius: 7px;
+  vertical-align: middle;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  user-select: none;
+  animation: mention-in 0.14s ease both;
+}
+
+:deep(.reference-chip::before) {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+:deep(.reference-chip--connector) {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+:deep(.reference-chip--mcp) {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+
+:deep(.reference-chip__name) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:deep(.reference-chip__id) {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.72);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:deep(.reference-chip__remove) {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: currentColor;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.62;
+  flex-shrink: 0;
+  transition:
+    background 0.14s ease,
+    opacity 0.14s ease;
+}
+
+:deep(.reference-chip__remove:hover) {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.85);
 }
 
 .composer__input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
+  min-height: 32px;
   border: none;
   outline: none;
-  resize: none;
   background: transparent;
-  padding: 7px 0;
-  font-size: 14px;
+  padding: 6px 0;
+  font-family: inherit;
+  font-size: 13.5px;
   line-height: 1.5;
   max-height: 140px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--text);
+  cursor: text;
 }
 
-.composer__input::placeholder {
+.composer__input.is-empty::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  top: 6px;
+  left: 0;
   color: var(--text-subtle);
+  pointer-events: none;
 }
 
-.composer__input:disabled {
+.composer__input.is-disabled {
   opacity: 0.65;
+  cursor: default;
 }
 
 .composer__send {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border: none;
-  border-radius: 12px;
-  background: linear-gradient(135deg, var(--accent), #6366f1);
+  border-radius: 11px;
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 56%, #7c3aed 100%);
   color: #fff;
   flex-shrink: 0;
-  box-shadow: 0 5px 12px rgba(79, 70, 229, 0.26);
+  box-shadow: 0 8px 18px -6px rgba(79, 70, 229, 0.45);
   transition:
     transform 0.16s ease,
     opacity 0.16s ease,
-    box-shadow 0.16s ease;
+    box-shadow 0.16s ease,
+    filter 0.16s ease;
 }
 
 .composer__send:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 7px 16px rgba(79, 70, 229, 0.32);
+  filter: brightness(1.04);
+  box-shadow: 0 10px 22px -6px rgba(79, 70, 229, 0.5);
 }
 
 .composer__send:disabled {
@@ -857,9 +1596,9 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .composer__hint {
@@ -878,12 +1617,12 @@ onBeforeUnmount(() => {
 .extract-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--accent-soft-strong);
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid #d9e1ff;
   border-radius: var(--radius-pill);
-  background: var(--accent-soft);
+  background: linear-gradient(180deg, #f6f8ff, #eef2ff);
   color: var(--accent-strong);
   font-size: 12px;
   font-weight: 650;
@@ -965,10 +1704,10 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 10px;
-  padding: 9px 12px;
-  border-radius: 12px;
+  gap: 6px;
+  margin-bottom: 7px;
+  padding: 7px 10px;
+  border-radius: 10px;
   background: var(--accent-soft);
   border: 1px dashed #c7d2fe;
 }

@@ -8,6 +8,7 @@ import type {
   ExpertDetail,
   ExpertSummary,
   ExtractConceptsResult,
+  McpServer,
   SendMessageResult,
   TaskDetail,
   TaskSummary,
@@ -31,4 +32,6 @@ export interface ConsoleApi {
   updateConnector(connectorId: string, input: ConnectorMetadataInput): Promise<ConnectorMetadata>
   setConnectorPublished(connectorId: string, published: boolean): Promise<ConnectorMetadata>
   listTaskTemplates(): Promise<TaskTemplate[]>
+  listMcpServers(): Promise<McpServer[]>
+  setMcpServerPublished(serverId: string, published: boolean): Promise<McpServer>
 }

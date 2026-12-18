@@ -57,26 +57,26 @@ const headerLabel = computed(() => {
 .glossary-panel__header {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 17px 20px;
+  gap: 8px;
+  padding: 13px 16px;
   border-bottom: 1px solid var(--border);
 }
 
 .glossary-panel__icon {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
   background: var(--accent-soft);
   color: var(--accent);
   flex-shrink: 0;
 }
 
 .glossary-panel__title {
-  font-size: 14px;
-  font-weight: 650;
-  letter-spacing: -0.005em;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -85,36 +85,43 @@ const headerLabel = computed(() => {
 .glossary-panel__body {
   flex: 1;
   min-height: 0;
-  padding: 18px 20px;
+  padding: 13px 16px;
   overflow-y: auto;
 }
 
 .glossary-mean {
-  padding: 16px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface-soft);
+  padding: 13px;
+  border-radius: 12px;
+  border: 1px solid #e4e8f5;
+  background: linear-gradient(180deg, #fbfcff 0%, #f7f8ff 100%);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02);
   animation: meaning-in 0.24s ease both;
 }
 
 .glossary-mean__term {
-  margin-top: 4px;
-  font-size: 16px;
+  margin-top: 3px;
+  font-size: 15.5px;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   color: var(--text);
 }
 
 .glossary-mean__text {
-  margin-top: 9px;
-  font-size: 13.5px;
-  line-height: 1.68;
+  margin-top: 7px;
+  font-size: 13px;
+  line-height: 1.62;
   color: var(--text-secondary);
 }
 
 .glossary-panel__empty {
+  padding: 12px 11px;
+  border-radius: 11px;
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-soft);
   font-size: 13px;
+  line-height: 1.6;
   color: var(--text-muted);
+  text-align: center;
 }
 
 @keyframes meaning-in {

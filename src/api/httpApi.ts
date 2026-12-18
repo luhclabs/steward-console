@@ -10,6 +10,7 @@ import type {
   ExpertDetail,
   ExpertSummary,
   ExtractConceptsResult,
+  McpServer,
   SendMessageResult,
   TaskDetail,
   TaskSummary,
@@ -94,6 +95,15 @@ export const httpApi: ConsoleApi = {
   },
   listTaskTemplates() {
     return request<TaskTemplate[]>('/task-templates')
+  },
+  listMcpServers() {
+    return request<McpServer[]>('/mcp-servers')
+  },
+  setMcpServerPublished(serverId, published) {
+    return request<McpServer>(`/mcp-servers/${encodeURIComponent(serverId)}/published`, {
+      method: 'PATCH',
+      body: JSON.stringify({ published }),
+    })
   },
 }
 

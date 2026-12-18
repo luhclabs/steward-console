@@ -10,6 +10,7 @@ import type {
   CreateTaskResult,
   ExpertDetail,
   ExpertSummary,
+  McpServer,
   TaskDetail,
   TaskSummary,
   TaskTemplate,
@@ -56,6 +57,12 @@ export const useConsoleStore = defineStore('console', () => {
   const taskTemplatesLoaded = ref(false)
   const taskTemplatesLoading = ref(false)
   const taskTemplatesError = ref<string | null>(null)
+
+  const mcpServers = ref<McpServer[]>([])
+  const mcpServersLoaded = ref(false)
+  const mcpServersLoading = ref(false)
+  const mcpServersError = ref<string | null>(null)
+  const mcpServerUpdatingIds = ref<Record<string, boolean>>({})
 
   async function init(): Promise<void> {
     if (initialized.value) return
@@ -259,6 +266,42 @@ export const useConsoleStore = defineStore('console', () => {
     }
   }
 
+  async function ensureMcpServers(force = false): Promise<void> {
+    if (mcpServersLoading.value) return
+    if (mcpServersLoaded.value && !force) return
+    mcpServersLoading.value = true
+    mcpServersError.value = null
+    try {
+      mcpServers.value = await api.listMcpServers()
+      mcpServersLoaded.value = true
+    } catch (error) {
+      mcpServersError.value = errorMessage(error)
+    } finally {
+      mcpServersLoading.value = false
+    }
+  }
+
+  async function setMcpServerPublished(
+    serverId: string,
+    published: boolean,
+  ): Promise<McpServer> {
+    const current = mcpServers.value.find((server) => server.id === serverId)
+    if (!current) {
+      throw new Error('MCP server not found.')
+    }
+    if (mcpServerUpdatingIds.value[serverId]) return current
+    mcpServerUpdatingIds.value[serverId] = true
+    try {
+      const updated = await api.setMcpServerPublished(serverId, published)
+      mcpServers.value = mcpServers.value.map((server) =>
+        server.id === serverId ? updated : server,
+      )
+      return updated
+    } finally {
+      mcpServerUpdatingIds.value[serverId] = false
+    }
+  }
+
   async function addConnector(input: ConnectorMetadataInput): Promise<ConnectorMetadata> {
     const created = await api.createConnector(input)
     connectors.value = [...connectors.value, created]
@@ -329,6 +372,11 @@ export const useConsoleStore = defineStore('console', () => {
     taskTemplatesLoaded,
     taskTemplatesLoading,
     taskTemplatesError,
+    mcpServers,
+    mcpServersLoaded,
+    mcpServersLoading,
+    mcpServersError,
+    mcpServerUpdatingIds,
     init,
     ensureTask,
     ensureExpert,
@@ -346,5 +394,7 @@ export const useConsoleStore = defineStore('console', () => {
     editConnector,
     setConnectorPublished,
     ensureTaskTemplates,
+    ensureMcpServers,
+    setMcpServerPublished,
   }
 })

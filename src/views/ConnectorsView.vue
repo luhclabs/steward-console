@@ -452,8 +452,8 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding-right: 4px;
+  gap: 14px;
+  padding: 0 4px 4px 0;
 }
 
 /* Page header */
@@ -475,26 +475,27 @@ onBeforeUnmount(() => {
 .page-head__icon {
   display: grid;
   place-items: center;
-  width: 46px;
-  height: 46px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #0891b2, #4f46e5);
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #0891b2 0%, #4f46e5 100%);
   color: #fff;
   flex-shrink: 0;
-  box-shadow: 0 8px 18px rgba(8, 145, 178, 0.25);
+  box-shadow: 0 8px 18px -8px rgba(8, 145, 178, 0.5);
 }
 
 .page-head h1 {
   margin-top: 2px;
   font-size: 22px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
 }
 
 .page-head__subtitle {
-  margin-top: 6px;
+  margin-top: 4px;
+  max-width: 740px;
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.55;
   color: var(--text-muted);
 }
 
@@ -502,23 +503,31 @@ onBeforeUnmount(() => {
 .stat-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 
 .stat-card {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 16px;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  transition:
+    transform 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.stat-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
 }
 
 .stat-card__icon {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
   flex-shrink: 0;
 }
 
@@ -538,12 +547,12 @@ onBeforeUnmount(() => {
 }
 
 .stat-card__label {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-muted);
 }
 
 .stat-card__value {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
   line-height: 1.2;
   color: var(--text);
@@ -560,9 +569,9 @@ onBeforeUnmount(() => {
 .table-toolbar {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding: 16px 18px;
+  padding: 11px 14px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -583,8 +592,8 @@ onBeforeUnmount(() => {
 
 .search-box input {
   width: 100%;
-  height: 38px;
-  padding: 0 12px 0 36px;
+  height: 34px;
+  padding: 0 11px 0 34px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   background: var(--surface);
@@ -622,8 +631,8 @@ onBeforeUnmount(() => {
 .filter-select select {
   appearance: none;
   -webkit-appearance: none;
-  height: 38px;
-  padding: 0 32px 0 12px;
+  height: 34px;
+  padding: 0 28px 0 10px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   background: var(--surface);
@@ -660,20 +669,20 @@ onBeforeUnmount(() => {
 }
 
 .connector-table th {
-  padding: 11px 18px;
+  padding: 9px 14px;
   text-align: left;
   background: var(--surface-soft);
   border-bottom: 1px solid var(--border);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.07em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--text-subtle);
+  color: #8b95a7;
   white-space: nowrap;
 }
 
 .connector-table td {
-  padding: 13px 18px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
   font-size: 13px;
@@ -701,16 +710,16 @@ onBeforeUnmount(() => {
 .name-cell {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 180px;
+  gap: 8px;
+  min-width: 176px;
 }
 
 .name-cell__avatar {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   font-size: 12px;
   font-weight: 700;
   flex-shrink: 0;
@@ -744,9 +753,9 @@ onBeforeUnmount(() => {
 }
 
 .id-cell code {
-  padding: 4px 8px;
+  padding: 3px 7px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--surface-muted);
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -756,8 +765,8 @@ onBeforeUnmount(() => {
 .copy-btn {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
@@ -775,11 +784,11 @@ onBeforeUnmount(() => {
 .type-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
+  gap: 5px;
+  padding: 3px 8px;
   border-radius: var(--radius-pill);
   border: 1px solid;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -812,11 +821,11 @@ onBeforeUnmount(() => {
 .layer-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
+  gap: 5px;
+  padding: 3px 8px;
   border-radius: var(--radius-pill);
   border: 1px solid;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -853,8 +862,8 @@ onBeforeUnmount(() => {
 .icon-btn {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   margin-left: auto;
   border: 1px solid var(--border);
   border-radius: 9px;
@@ -873,23 +882,23 @@ onBeforeUnmount(() => {
 }
 
 .table-footer {
-  padding: 12px 18px;
+  padding: 9px 14px;
   border-top: 1px solid var(--border);
   background: var(--surface-soft);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-muted);
 }
 
 .table-skeleton {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px 18px;
+  gap: 8px;
+  padding: 12px 14px;
 }
 
 .table-skeleton__row {
-  height: 44px;
-  border-radius: 10px;
+  height: 40px;
+  border-radius: 9px;
 }
 
 .table-state {
@@ -897,8 +906,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 48px 24px;
+  gap: 7px;
+  padding: 34px 20px;
   text-align: center;
   font-size: 13px;
   color: var(--text-muted);
@@ -907,8 +916,8 @@ onBeforeUnmount(() => {
 .table-state__icon {
   display: grid;
   place-items: center;
-  width: 46px;
-  height: 46px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   background: var(--accent-soft);
   color: var(--accent);
@@ -956,13 +965,13 @@ onBeforeUnmount(() => {
 
 .toast {
   position: fixed;
-  right: 24px;
-  bottom: 24px;
+  right: 20px;
+  bottom: 20px;
   z-index: 60;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 11px 15px;
+  gap: 7px;
+  padding: 9px 13px;
   border-radius: 12px;
   background: #0f172a;
   color: #fff;

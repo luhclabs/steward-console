@@ -130,6 +130,28 @@ export interface ConnectorMetadataInput {
   published: boolean
 }
 
+export type McpServerTransport = 'http' | 'sse' | 'stdio'
+
+export interface McpServerTool {
+  name: string
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  path: string
+  description: string
+}
+
+export interface McpServer {
+  id: string
+  name: string
+  description: string
+  owner: string
+  endpoint: string
+  transport: McpServerTransport
+  version: string
+  published: boolean
+  tools: McpServerTool[]
+  updatedAt: string
+}
+
 export type TemplateRole = 'technician' | 'analyst'
 
 export interface TaskTemplate {
