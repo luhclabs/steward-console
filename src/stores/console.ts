@@ -11,6 +11,8 @@ import type {
   ExpertDetail,
   ExpertSummary,
   McpServer,
+  SchemaInferingConflict,
+  SchemaInferingInput,
   TaskDetail,
   TaskSummary,
   TaskTemplate,
@@ -236,6 +238,36 @@ export const useConsoleStore = defineStore('console', () => {
     schemaInferingErrors.value[expertId] = null
   }
 
+  async function previewSchemaInfering(
+    expertId: string,
+    connectorIds: string[],
+  ): Promise<SchemaInferingConflict[]> {
+    return api.getSchemaInferingPreview(expertId, connectorIds)
+  }
+
+  async function applySchemaInfering(
+    expertId: string,
+    input: SchemaInferingInput,
+  ): Promise<ExpertDetail> {
+    if (schemaInferingLoading.value[expertId]) {
+      return expertCache.value[expertId]
+    }
+    schemaInferingLoading.value[expertId] = true
+    schemaInferingErrors.value[expertId] = null
+    try {
+      const updated = await api.applySchemaInfering(expertId, input)
+      expertCache.value[expertId] = updated
+      delete briefingPreviews.value[expertId]
+      return updated
+    } catch (error) {
+      const message = errorMessage(error)
+      schemaInferingErrors.value[expertId] = message
+      throw error
+    } finally {
+      schemaInferingLoading.value[expertId] = false
+    }
+  }
+
   async function ensureConnectors(force = false): Promise<void> {
     if (connectorsLoading.value) return
     if (connectorsLoaded.value && !force) return
@@ -389,6 +421,8 @@ export const useConsoleStore = defineStore('console', () => {
     clearBriefingError,
     generateSchemaInfering,
     clearSchemaInferingError,
+    previewSchemaInfering,
+    applySchemaInfering,
     ensureConnectors,
     addConnector,
     editConnector,

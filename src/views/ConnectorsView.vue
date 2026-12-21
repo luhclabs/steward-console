@@ -189,7 +189,7 @@ onBeforeUnmount(() => {
         </span>
         <div>
           <p class="eyebrow">Data Channels</p>
-          <h1>Connector Metadata</h1>
+          <h1>Connectors</h1>
           <p class="page-head__subtitle">
             Configure the company’s supported data source connectors. Published connectors can be
             referenced by name or ID in task conversations, so the agent can identify the right
@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
           {{
             hasActiveFilters
               ? 'Try a different search term or clear the active filters.'
-              : 'Add your first connector metadata so users can reference it in task conversations.'
+              : 'Add your first connector so users can reference it in task conversations.'
           }}
         </p>
         <button v-if="hasActiveFilters" type="button" class="table-state__btn" @click="resetFilters">

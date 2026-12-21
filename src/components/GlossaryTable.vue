@@ -55,7 +55,7 @@ function selectRow(conceptId: string): void {
       </span>
       <p class="glossary-table-empty__title">No glossary entries yet</p>
       <p class="glossary-table-empty__text">
-        This expert starts with a clean slate. Launch a Briefing or Schema Infering task to build
+        This domain starts with a clean slate. Launch a Briefing or Schema Infering task to build
         its knowledge base.
       </p>
     </div>

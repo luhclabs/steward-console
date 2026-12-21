@@ -9,6 +9,8 @@ import type {
   ExpertSummary,
   ExtractConceptsResult,
   McpServer,
+  SchemaInferingConflict,
+  SchemaInferingInput,
   SendMessageResult,
   TaskDetail,
   TaskSummary,
@@ -27,6 +29,11 @@ export interface ConsoleApi {
   createBriefing(expertId: string): Promise<TaskSummary>
   getBriefingPreview(expertId: string): Promise<BriefingContent>
   createSchemaInfering(expertId: string): Promise<TaskSummary>
+  getSchemaInferingPreview(
+    expertId: string,
+    connectorIds: string[],
+  ): Promise<SchemaInferingConflict[]>
+  applySchemaInfering(expertId: string, input: SchemaInferingInput): Promise<ExpertDetail>
   listConnectors(): Promise<ConnectorMetadata[]>
   createConnector(input: ConnectorMetadataInput): Promise<ConnectorMetadata>
   updateConnector(connectorId: string, input: ConnectorMetadataInput): Promise<ConnectorMetadata>

@@ -45,13 +45,13 @@ function validate(): boolean {
   if (!hasExperts.value) {
     if (!requirement.value.trim()) {
       localErrors.value = {
-        requirement: 'Expectation or requirement is required when no experts are available.',
+        requirement: 'Expectation or requirement is required when no domains are available.',
       }
       return false
     }
   } else if (!requirement.value.trim() && !selectedExpertId.value) {
     localErrors.value = {
-      requirement: 'Enter an expectation or requirement, or select an expert below.',
+      requirement: 'Enter an expectation or requirement, or select a domain below.',
     }
     return false
   }
@@ -99,7 +99,7 @@ onBeforeUnmount(() => {
             <p class="eyebrow">New task</p>
             <h2 id="task-modal-title">Start a New Task</h2>
             <p class="task-modal__subtitle">
-              Tell us what you need. We’ll route the task to the best expert — or you can choose
+              Tell us what you need. We’ll route the task to the best domain — or you can choose
               one yourself.
             </p>
           </div>
@@ -132,19 +132,19 @@ onBeforeUnmount(() => {
               class="requirement-field__input"
               :class="{ 'has-error': localErrors.requirement }"
               rows="4"
-              placeholder="We will direct the best expert to the task based on the expectation or requirement filled up"
+              placeholder="We will direct the best domain to the task based on the expectation or requirement filled up"
               @input="clearRequirementError"
             ></textarea>
             <p v-if="localErrors.requirement" class="field__error" role="alert">
               {{ localErrors.requirement }}
             </p>
             <p v-else-if="hasExperts" class="requirement-field__hint">
-              Provide a requirement, pick an expert below, or both — at least one input is
-              required. Leave the expert unselected and the agent will route automatically.
+              Provide a requirement, pick a domain below, or both — at least one input is
+              required. Leave the domain unselected and the agent will route automatically.
             </p>
             <p v-else class="requirement-field__hint">
-              No experts are available yet. Describe your expectation or requirement and a new
-              expert will be created automatically using this text as its description.
+              No domains are available yet. Describe your expectation or requirement and a new
+              domain will be created automatically using this text as its description.
             </p>
           </section>
 
@@ -153,20 +153,20 @@ onBeforeUnmount(() => {
               <div>
                 <p class="experts-picker__label">
                   <Users :size="15" />
-                  Choose an expert
+                  Choose a domain
                 </p>
                 <p class="experts-picker__hint">
                   {{
                     hasExperts
-                      ? 'Optional. Select one of your existing experts to handle this task directly.'
-                      : 'Your existing experts will appear here once available.'
+                      ? 'Optional. Select one of your existing domains to handle this task directly.'
+                      : 'Your existing domains will appear here once available.'
                   }}
                 </p>
               </div>
               <span v-if="hasExperts" class="field-badge">Optional</span>
             </div>
 
-            <div v-if="hasExperts" class="experts-picker__list" role="radiogroup" aria-label="Existing experts">
+            <div v-if="hasExperts" class="experts-picker__list" role="radiogroup" aria-label="Existing domains">
               <button
                 v-for="expert in experts"
                 :key="expert.id"
@@ -195,7 +195,7 @@ onBeforeUnmount(() => {
               <span class="experts-picker__empty-icon" aria-hidden="true">
                 <Users :size="18" />
               </span>
-              <p>No experts yet — a new expert will be generated from your requirement.</p>
+              <p>No domains yet — a new domain will be generated from your requirement.</p>
             </div>
           </section>
 

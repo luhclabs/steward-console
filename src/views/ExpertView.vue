@@ -13,14 +13,15 @@ import BriefingPanel from '@/components/BriefingPanel.vue'
 import ConceptGraph from '@/components/ConceptGraph.vue'
 import GlossaryPanel from '@/components/GlossaryPanel.vue'
 import GlossaryTable from '@/components/GlossaryTable.vue'
-import SchemaInferingGuide from '@/components/SchemaInferingGuide.vue'
+import SchemaInferingWizard from '@/components/SchemaInferingWizard.vue'
 import { useConsoleStore } from '@/stores/console'
+import type { ExpertDetail } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
 const store = useConsoleStore()
 
-const expertId = computed(() => String(route.params.expertId ?? ''))
+const expertId = computed(() => String(route.params.domainId ?? ''))
 const expert = computed(() => store.expertCache[expertId.value] ?? null)
 const loading = computed(() => !expert.value && !store.expertErrors[expertId.value])
 const error = computed(() => store.expertErrors[expertId.value] ?? null)
@@ -39,15 +40,13 @@ const briefingGuideError = computed(
   () => briefingActionError.value ?? briefingPreviewError.value,
 )
 
-const showInferingGuide = ref(false)
-const generatingInfering = computed(() => Boolean(store.schemaInferingLoading[expertId.value]))
-const inferingError = computed(() => store.schemaInferingErrors[expertId.value] ?? null)
+const showInferingWizard = ref(false)
 
 watch(
   expertId,
   (id) => {
     showBriefingGuide.value = false
-    showInferingGuide.value = false
+    showInferingWizard.value = false
     showTableView.value = false
     void store.ensureExpert(id)
   },
@@ -90,23 +89,20 @@ async function handleBriefingConfirm(): Promise<void> {
   }
 }
 
-function openInferingGuide(): void {
+function openInferingWizard(): void {
   if (!expert.value) return
-  store.clearSchemaInferingError(expert.value.id)
-  showInferingGuide.value = true
+  showInferingWizard.value = true
+  void store.ensureConnectors()
 }
 
-function closeInferingGuide(): void {
-  if (generatingInfering.value) return
-  showInferingGuide.value = false
+function closeInferingWizard(): void {
+  showInferingWizard.value = false
 }
 
-async function handleSchemaInfering(): Promise<void> {
-  if (!expert.value || generatingInfering.value) return
-  const summary = await store.generateSchemaInfering(expert.value.id)
-  if (summary) {
-    showInferingGuide.value = false
-    await router.push({ name: 'task', params: { taskId: summary.id } })
+function handleInferingApplied(updated: ExpertDetail): void {
+  showInferingWizard.value = false
+  if (!updated.nodes.some((node) => node.id === selectedId.value)) {
+    selectedId.value = updated.nodes[0]?.id ?? ''
   }
 }
 </script>
@@ -139,7 +135,7 @@ async function handleSchemaInfering(): Promise<void> {
       </button>
     </div>
 
-    <div v-if="loading" class="panel graph-skeleton" aria-busy="true" aria-label="Loading expert">
+    <div v-if="loading" class="panel graph-skeleton" aria-busy="true" aria-label="Loading domain">
       <div class="graph-skeleton__header">
         <span class="skeleton graph-skeleton__title"></span>
         <span class="skeleton graph-skeleton__chip"></span>
@@ -153,11 +149,11 @@ async function handleSchemaInfering(): Promise<void> {
 
     <div v-else-if="error" class="panel expert-empty" role="alert">
       <span class="expert-empty__icon"><AlertCircle :size="22" /></span>
-      <h2 class="expert-empty__title">Domain expert unavailable</h2>
+      <h2 class="expert-empty__title">Domain unavailable</h2>
       <p class="expert-empty__message">{{ error }}</p>
-      <RouterLink to="/experts/loan" class="expert-empty__link">
+      <RouterLink to="/domains/loan" class="expert-empty__link">
         <ArrowLeft :size="15" />
-        Back to Loan expert
+        Back to Loan domain
       </RouterLink>
     </div>
 
@@ -184,21 +180,21 @@ async function handleSchemaInfering(): Promise<void> {
 
         <div class="briefing-bar">
           <div class="briefing-bar__actions">
-            <button type="button" class="briefing-btn" @click="openBriefingGuide">
-              <Sparkles :size="18" />
-              Briefing
-            </button>
             <button
               type="button"
               class="schema-infering-btn"
-              @click="openInferingGuide"
+              @click="openInferingWizard"
             >
               <Database :size="18" />
               Schema Infering
             </button>
+            <button type="button" class="briefing-btn" @click="openBriefingGuide">
+              <Sparkles :size="17" />
+              Briefing
+            </button>
           </div>
           <p class="briefing-bar__hint">
-            Start a guided briefing or schema infering task for the {{ expert.name }} expert.
+            Run schema infering or start a guided briefing for the {{ expert.name }} domain.
           </p>
         </div>
       </div>
@@ -230,7 +226,7 @@ async function handleSchemaInfering(): Promise<void> {
               </span>
               <p class="graph-blank__title">No ontology concepts yet</p>
               <p class="graph-blank__text">
-                This expert starts with a clean slate. Launch a Briefing or Schema Infering task to
+                This domain starts with a clean slate. Launch a Briefing or Schema Infering task to
                 build its knowledge base.
               </p>
             </div>
@@ -239,21 +235,21 @@ async function handleSchemaInfering(): Promise<void> {
 
           <div class="briefing-bar">
             <div class="briefing-bar__actions">
-              <button type="button" class="briefing-btn" @click="openBriefingGuide">
-                <Sparkles :size="18" />
-                Briefing
-              </button>
               <button
                 type="button"
                 class="schema-infering-btn"
-                @click="openInferingGuide"
+                @click="openInferingWizard"
               >
                 <Database :size="18" />
                 Schema Infering
               </button>
+              <button type="button" class="briefing-btn" @click="openBriefingGuide">
+                <Sparkles :size="17" />
+                Briefing
+              </button>
             </div>
             <p class="briefing-bar__hint">
-              Start a guided briefing or schema infering task for the {{ expert.name }} expert.
+              Run schema infering or start a guided briefing for the {{ expert.name }} domain.
             </p>
           </div>
         </div>
@@ -278,13 +274,12 @@ async function handleSchemaInfering(): Promise<void> {
       @confirm="handleBriefingConfirm"
     />
 
-    <SchemaInferingGuide
-      v-if="showInferingGuide && expert"
-      :expert-name="expert.name"
-      :saving="generatingInfering"
-      :error="inferingError"
-      @close="closeInferingGuide"
-      @confirm="handleSchemaInfering"
+    <SchemaInferingWizard
+      v-if="showInferingWizard && expert"
+      :domain-id="expert.id"
+      :domain-name="expert.name"
+      @close="closeInferingWizard"
+      @applied="handleInferingApplied"
     />
   </section>
 </template>
@@ -481,21 +476,23 @@ async function handleSchemaInfering(): Promise<void> {
   flex-wrap: wrap;
 }
 
-.briefing-btn {
+.schema-infering-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 40px;
-  min-width: 148px;
-  padding: 0 24px;
+  height: 44px;
+  min-width: 184px;
+  padding: 0 28px;
   border: none;
   border-radius: var(--radius-pill);
-  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 56%, #7c3aed 100%);
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 52%, #7c3aed 100%);
   color: #fff;
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 650;
-  box-shadow: var(--shadow-accent);
+  box-shadow:
+    var(--shadow-accent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
   transition:
     transform 0.18s ease,
     box-shadow 0.18s ease,
@@ -503,30 +500,32 @@ async function handleSchemaInfering(): Promise<void> {
     filter 0.18s ease;
 }
 
-.briefing-btn:hover:not(:disabled) {
+.schema-infering-btn svg {
+  color: #fff;
+}
+
+.schema-infering-btn:hover {
   transform: translateY(-2px);
   filter: brightness(1.04);
-  box-shadow: 0 16px 30px -8px rgba(79, 70, 229, 0.48);
+  box-shadow:
+    0 18px 34px -8px rgba(79, 70, 229, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
-.briefing-btn:disabled {
-  opacity: 0.78;
-}
-
-.schema-infering-btn {
+.briefing-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 7px;
   height: 40px;
-  min-width: 148px;
-  padding: 0 22px;
+  min-width: 132px;
+  padding: 0 20px;
   border: 1px solid #d5ddfb;
   border-radius: var(--radius-pill);
   background: linear-gradient(180deg, #ffffff 0%, #f3f5ff 100%);
   color: var(--accent-strong);
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 13.5px;
+  font-weight: 600;
   box-shadow: 0 6px 16px -8px rgba(15, 23, 42, 0.18);
   transition:
     transform 0.18s ease,
@@ -535,15 +534,19 @@ async function handleSchemaInfering(): Promise<void> {
     background 0.18s ease;
 }
 
-.schema-infering-btn svg {
-  color: #0891b2;
+.briefing-btn svg {
+  color: #7c6cf0;
 }
 
-.schema-infering-btn:hover {
+.briefing-btn:hover:not(:disabled) {
   transform: translateY(-2px);
   border-color: #a5b4fc;
   background: #ffffff;
   box-shadow: 0 10px 22px rgba(79, 70, 229, 0.16);
+}
+
+.briefing-btn:disabled {
+  opacity: 0.78;
 }
 
 .briefing-bar__hint {

@@ -31,6 +31,6 @@ export const sharedClosingSteps: GuideStep[] = [
     actor: 'You',
     actorKind: 'you',
     description:
-      'After you confirm the extracted result, the newly learned glossary is persisted into the expert’s ontology knowledge base.',
+      'After you confirm the extracted result, the newly learned glossary is persisted into the domain’s ontology knowledge base.',
   },
 ]

@@ -11,6 +11,8 @@ import type {
   ExpertSummary,
   ExtractConceptsResult,
   McpServer,
+  SchemaInferingConflict,
+  SchemaInferingInput,
   SendMessageResult,
   TaskDetail,
   TaskSummary,
@@ -68,6 +70,24 @@ export const httpApi: ConsoleApi = {
     return request<TaskSummary>(`/experts/${encodeURIComponent(expertId)}/schema-infering`, {
       method: 'POST',
     })
+  },
+  getSchemaInferingPreview(expertId, connectorIds) {
+    return request<SchemaInferingConflict[]>(
+      `/experts/${encodeURIComponent(expertId)}/schema-infering/preview`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ connectorIds }),
+      },
+    )
+  },
+  applySchemaInfering(expertId, input: SchemaInferingInput) {
+    return request<ExpertDetail>(
+      `/experts/${encodeURIComponent(expertId)}/schema-infering/apply`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+    )
   },
   listConnectors() {
     return request<ConnectorMetadata[]>('/connectors')

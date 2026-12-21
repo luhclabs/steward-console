@@ -47,7 +47,7 @@ const mentionCategories: Array<{
 }> = [
   {
     key: 'connector',
-    title: 'Connector Metadata',
+    title: 'Connectors',
     description: 'Published company data sources',
     icon: Plug,
   },
@@ -781,7 +781,7 @@ onBeforeUnmount(() => {
             </div>
             <div v-else-if="filteredMentionConnectors.length === 0" class="mention-list__state">
               <span v-if="publishedConnectors.length === 0">
-                No published connectors yet. Publish connectors in Connector Metadata first.
+                No published connectors yet. Publish connectors on the Connectors page first.
               </span>
               <span v-else>No published connectors match “{{ mention.query }}”.</span>
             </div>

@@ -109,6 +109,27 @@ export interface ExtractConceptsResult {
   concepts: string[]
 }
 
+export interface SchemaInferingConflict {
+  id: string
+  conceptId: string
+  term: string
+  existingMeaning: string
+  newMeaning: string
+}
+
+export type SchemaInferingDecision = 'existing' | 'new' | 'user'
+
+export interface SchemaInferingResolution {
+  conflictId: string
+  decision: SchemaInferingDecision
+  userMeaning?: string
+}
+
+export interface SchemaInferingInput {
+  connectorIds: string[]
+  resolutions: SchemaInferingResolution[]
+}
+
 export type ConnectorType = 'collibra' | 'mariadb' | 'postgresql'
 
 export type ConnectorVisibleLayer = 'schema' | 'data'

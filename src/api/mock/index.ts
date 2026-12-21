@@ -15,6 +15,8 @@ import type {
   ExtractConceptsResult,
   GlossaryEntry,
   McpServer,
+  SchemaInferingConflict,
+  SchemaInferingInput,
   SendMessageResult,
   TaskDetail,
   TaskSummary,
@@ -27,6 +29,7 @@ import {
   expertFixtures,
   glossaryTermsByExpertId,
   mcpServerFixtures,
+  schemaInferingNewMeanings,
   taskFixtures,
   taskTemplateFixtures,
 } from './data'
@@ -69,7 +72,7 @@ function findTask(taskId: string): TaskDetail {
 function findExpert(expertId: string): ExpertDetail {
   const expert = experts.get(expertId)
   if (!expert) {
-    throw new ApiError(`Domain expert "${expertId}" was not found.`, 404)
+    throw new ApiError(`Domain "${expertId}" was not found.`, 404)
   }
   return expert
 }
@@ -174,7 +177,7 @@ function deriveExpertName(requirement: string): string {
       .join(' ')
   }
   const fallback = requirement.trim()
-  if (!fallback) return 'New Expert'
+  if (!fallback) return 'New Domain'
   return fallback.length > 16 ? `${fallback.slice(0, 16)}…` : fallback
 }
 
@@ -271,12 +274,12 @@ function composeAgentReply(expert: ExpertDetail, content: string): string {
   if (!examples) {
     return (
       connectorPrefix +
-      `The ${expert.name} expert does not have any ontology concepts yet. Start a Briefing or Schema Infering task to build its knowledge base, then I can answer questions about it.`
+      `The ${expert.name} domain does not have any ontology concepts yet. Start a Briefing or Schema Infering task to build its knowledge base, then I can answer questions about it.`
     )
   }
   return (
     connectorPrefix +
-    `Within the ${expert.name} expert, I can help you unpack how concepts such as ${examples} shape the current task. Could you narrow down which aspect you would like assessed?`
+    `Within the ${expert.name} domain, I can help you unpack how concepts such as ${examples} shape the current task. Could you narrow down which aspect you would like assessed?`
   )
 }
 
@@ -309,6 +312,40 @@ function buildExtractedConcepts(task: TaskDetail): string[] {
   return ['Concept Candidate A', 'Concept Candidate B']
 }
 
+function buildSchemaConflicts(expert: ExpertDetail): SchemaInferingConflict[] {
+  const refinements = schemaInferingNewMeanings[expert.id]
+  if (refinements) {
+    return refinements.flatMap((item) => {
+      const entry = expert.glossary.find((itemEntry) => itemEntry.conceptId === item.conceptId)
+      if (!entry) return []
+      return [
+        {
+          id: item.conceptId,
+          conceptId: item.conceptId,
+          term: entry.term,
+          existingMeaning: entry.meaning,
+          newMeaning: item.newMeaning,
+        },
+      ]
+    })
+  }
+  return expert.glossary.slice(0, 3).map((entry) => ({
+    id: entry.conceptId,
+    conceptId: entry.conceptId,
+    term: entry.term,
+    existingMeaning: entry.meaning,
+    newMeaning: `A schema-derived refinement of ${entry.term.split(' (')[0]} inferred from the selected connector metadata.`,
+  }))
+}
+
+function createConceptIdFromTerm(term: string): string {
+  const base = term
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return base || `concept-${Date.now()}`
+}
+
 export const mockApi: ConsoleApi = {
   async listTasks(): Promise<TaskSummary[]> {
     await replyDelay(120)
@@ -336,10 +373,10 @@ export const mockApi: ConsoleApi = {
     const expectation = typeof input?.expectation === 'string' ? input.expectation.trim() : ''
 
     if (!name) {
-      throw new ApiError('Expert name is required.', 400)
+      throw new ApiError('Domain name is required.', 400)
     }
     if (!expectation) {
-      throw new ApiError('Expectation of this expert is required.', 400)
+      throw new ApiError('Expectation of this domain is required.', 400)
     }
 
     return structuredClone(addNewExpert(name, expectation))
@@ -391,7 +428,7 @@ export const mockApi: ConsoleApi = {
     }
 
     if (!templateId && !requirement && !requestedExpertId) {
-      throw new ApiError('Provide an expectation or requirement, or select an expert.', 400)
+      throw new ApiError('Provide an expectation or requirement, or select a domain.', 400)
     }
 
     let expert: ExpertDetail
@@ -432,8 +469,8 @@ export const mockApi: ConsoleApi = {
         createdAt,
       })
       const intro = routedAutomatically
-        ? `I've routed this task to the ${expert.name} expert. `
-        : `You're working with the ${expert.name} expert. `
+        ? `I've routed this task to the ${expert.name} domain. `
+        : `You're working with the ${expert.name} domain. `
       messages.push({
         id: `${taskId}-m2`,
         role: 'agent',
@@ -444,7 +481,7 @@ export const mockApi: ConsoleApi = {
       messages.push({
         id: `${taskId}-m1`,
         role: 'agent',
-        content: `You're working with the ${expert.name} expert. Share what you would like to explore or accomplish in this task.`,
+        content: `You're working with the ${expert.name} domain. Share what you would like to explore or accomplish in this task.`,
         createdAt,
       })
     }
@@ -481,7 +518,7 @@ export const mockApi: ConsoleApi = {
       ? undefined
       : taskTemplateFixtures.find((item) => item.id === task.summary.expertId)
     if (!expert && !template) {
-      throw new ApiError(`Domain expert "${task.summary.expertId}" was not found.`, 404)
+      throw new ApiError(`Domain "${task.summary.expertId}" was not found.`, 404)
     }
 
     const userMessage: ChatMessage = {
@@ -552,7 +589,7 @@ export const mockApi: ConsoleApi = {
         {
           id: `${taskId}-m1`,
           role: 'agent',
-          content: `Briefing started for the ${expert.name} expert. Share your first business statement in natural language — I'll interpret it, check it against the existing ontology for conflicts, and prepare any new glossary for extraction.`,
+          content: `Briefing started for the ${expert.name} domain. Share your first business statement in natural language — I'll interpret it, check it against the existing ontology for conflicts, and prepare any new glossary for extraction.`,
           createdAt,
         },
       ],
@@ -601,7 +638,7 @@ export const mockApi: ConsoleApi = {
         {
           id: `${taskId}-m1`,
           role: 'agent',
-          content: `Schema infering started for the ${expert.name} expert. Reference a published connector with @ to read its schema metadata — I'll infer candidate glossary terms and relationships for you to review and edit before conflicts are presented.`,
+          content: `Schema infering started for the ${expert.name} domain. Reference a published connector with @ to read its schema metadata — I'll infer candidate glossary terms and relationships for you to review and edit before conflicts are presented.`,
           createdAt,
         },
       ],
@@ -610,6 +647,66 @@ export const mockApi: ConsoleApi = {
 
     tasks.set(taskId, detail)
     return toTaskSummary(detail)
+  },
+
+  async getSchemaInferingPreview(
+    expertId: string,
+    connectorIds: string[],
+  ): Promise<SchemaInferingConflict[]> {
+    if (!Array.isArray(connectorIds) || connectorIds.length === 0) {
+      throw new ApiError('Select at least one connector to continue.', 400)
+    }
+    const expert = findExpert(expertId)
+    await replyDelay(450)
+    return structuredClone(buildSchemaConflicts(expert))
+  },
+
+  async applySchemaInfering(
+    expertId: string,
+    input: SchemaInferingInput,
+  ): Promise<ExpertDetail> {
+    if (!input?.connectorIds?.length) {
+      throw new ApiError('Select at least one connector to continue.', 400)
+    }
+    const expert = findExpert(expertId)
+    await replyDelay(550)
+    const conflicts = buildSchemaConflicts(expert)
+    const conflictMap = new Map(conflicts.map((conflict) => [conflict.id, conflict]))
+
+    for (const resolution of input.resolutions ?? []) {
+      const conflict = conflictMap.get(resolution.conflictId)
+      if (!conflict || resolution.decision === 'existing') continue
+
+      const meaning =
+        resolution.decision === 'new'
+          ? conflict.newMeaning
+          : (resolution.userMeaning ?? '').trim()
+      if (!meaning) continue
+
+      const existing = expert.glossary.find((entry) => entry.conceptId === conflict.conceptId)
+      if (existing) {
+        existing.meaning = meaning
+        continue
+      }
+
+      const conceptId = createConceptIdFromTerm(conflict.term)
+      if (expert.glossary.some((entry) => entry.conceptId === conceptId)) continue
+      expert.glossary.push({ conceptId, term: conflict.term, meaning })
+
+      if (!expert.nodes.some((node) => node.id === conceptId)) {
+        const index = expert.nodes.length
+        const angle = (Math.PI * 2 * index) / Math.max(4, index + 2)
+        const x = Math.round(Math.min(610, Math.max(80, 340 + Math.cos(angle) * 170)))
+        const y = Math.round(Math.min(370, Math.max(70, 200 + Math.sin(angle) * 110)))
+        expert.nodes.push({ id: conceptId, label: conflict.term.split(' (')[0], x, y })
+        const root = expert.nodes[0]
+        if (root) expert.edges.push({ source: root.id, target: conceptId })
+        expert.glossaryCount += 1
+        expert.linksCount += 1
+      }
+    }
+
+    return structuredClone(expert)
   },
 
   async listConnectors(): Promise<ConnectorMetadata[]> {

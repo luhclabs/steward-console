@@ -38,7 +38,7 @@ const headerLabel = computed(() => {
         <p class="glossary-mean__text">{{ selected.meaning }}</p>
       </div>
       <p v-else-if="expert.glossary.length === 0" class="glossary-panel__empty">
-        No glossary entries yet. This expert is a clean slate.
+        No glossary entries yet. This domain is a clean slate.
       </p>
       <p v-else class="glossary-panel__empty">Select a concept to view its definition.</p>
     </div>

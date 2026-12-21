@@ -24,7 +24,7 @@ function validate(): boolean {
     errors.name = 'Name is required.'
   }
   if (!expectation.value.trim()) {
-    errors.expectation = 'Expectation of this expert is required.'
+    errors.expectation = 'Expectation of this domain is required.'
   }
   localErrors.value = errors
   return Object.keys(errors).length === 0
@@ -78,10 +78,10 @@ onBeforeUnmount(() => {
       >
         <header class="expert-modal__header">
           <div>
-            <p class="eyebrow">New domain expert</p>
-            <h2 id="expert-modal-title">Add Domain Expert</h2>
+            <p class="eyebrow">New domain</p>
+            <h2 id="expert-modal-title">Add Domain</h2>
             <p class="expert-modal__subtitle">
-              Create a new expert with an empty knowledge base. Its concept map and glossary will
+              Create a new domain with an empty knowledge base. Its concept map and glossary will
               start fresh.
             </p>
           </div>
@@ -120,7 +120,7 @@ onBeforeUnmount(() => {
 
           <div class="field">
             <label for="expert-expectation" class="field__label">
-              Expectation of this expert
+              Expectation of this domain
               <span class="field__required" aria-hidden="true">*</span>
             </label>
             <textarea
@@ -129,14 +129,14 @@ onBeforeUnmount(() => {
               class="field__input field__textarea"
               :class="{ 'has-error': localErrors.expectation }"
               rows="4"
-              placeholder="Describe what this expert should know or achieve, e.g. treasury products, cash management, and hedging rules."
+              placeholder="Describe what this domain should know or achieve, e.g. treasury products, cash management, and hedging rules."
               @input="clearFieldError('expectation')"
             ></textarea>
             <p v-if="localErrors.expectation" class="field__error" role="alert">
               {{ localErrors.expectation }}
             </p>
             <p v-else class="field__hint">
-              This expectation guides what the new expert should learn and how its knowledge base
+              This expectation guides what the new domain should learn and how its knowledge base
               should evolve.
             </p>
           </div>

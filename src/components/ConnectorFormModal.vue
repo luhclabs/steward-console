@@ -107,7 +107,7 @@ onBeforeUnmount(() => {
           <div>
             <p class="eyebrow">{{ isEdit ? 'Edit connector' : 'New connector' }}</p>
             <h2 id="connector-modal-title">
-              {{ isEdit ? 'Edit Connector Metadata' : 'Add Connector Metadata' }}
+              {{ isEdit ? 'Edit Connector' : 'Add Connector' }}
             </h2>
           </div>
           <button

@@ -10,7 +10,7 @@ const router = createRouter({
   routes: [
     {
       path: '/',
-      redirect: '/tasks/loan',
+      redirect: '/domains/loan',
     },
     {
       path: '/tasks/:taskId',
@@ -18,9 +18,13 @@ const router = createRouter({
       component: TaskView,
     },
     {
-      path: '/experts/:expertId',
-      name: 'expert',
+      path: '/domains/:domainId',
+      name: 'domain',
       component: ExpertView,
+    },
+    {
+      path: '/experts/:expertId',
+      redirect: (to) => `/domains/${String(to.params.expertId ?? '')}`,
     },
     {
       path: '/task-templates',
@@ -39,7 +43,7 @@ const router = createRouter({
     },
     {
       path: '/:pathMatch(.*)*',
-      redirect: '/tasks/loan',
+      redirect: '/domains/loan',
     },
   ],
   scrollBehavior: () => ({ top: 0 }),
