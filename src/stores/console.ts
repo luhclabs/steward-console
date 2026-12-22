@@ -46,6 +46,9 @@ export const useConsoleStore = defineStore('console', () => {
   const briefingPreviews = ref<Record<string, BriefingContent>>({})
   const briefingPreviewLoading = ref<Record<string, boolean>>({})
   const briefingPreviewErrors = ref<Record<string, string | null>>({})
+  const briefingMockupCache = ref<Record<string, TaskDetail>>({})
+  const briefingMockupLoading = ref<Record<string, boolean>>({})
+  const briefingMockupErrors = ref<Record<string, string | null>>({})
   const schemaInferingLoading = ref<Record<string, boolean>>({})
   const schemaInferingErrors = ref<Record<string, string | null>>({})
 
@@ -185,6 +188,20 @@ export const useConsoleStore = defineStore('console', () => {
       briefingPreviewErrors.value[expertId] = errorMessage(error)
     } finally {
       briefingPreviewLoading.value[expertId] = false
+    }
+  }
+
+  async function ensureBriefingMockup(expertId: string, force = false): Promise<void> {
+    if (!expertId || briefingMockupLoading.value[expertId]) return
+    if (briefingMockupCache.value[expertId] && !force) return
+    briefingMockupLoading.value[expertId] = true
+    briefingMockupErrors.value[expertId] = null
+    try {
+      briefingMockupCache.value[expertId] = await api.getBriefingMockup(expertId)
+    } catch (error) {
+      briefingMockupErrors.value[expertId] = errorMessage(error)
+    } finally {
+      briefingMockupLoading.value[expertId] = false
     }
   }
 
@@ -393,6 +410,9 @@ export const useConsoleStore = defineStore('console', () => {
     briefingPreviews,
     briefingPreviewLoading,
     briefingPreviewErrors,
+    briefingMockupCache,
+    briefingMockupLoading,
+    briefingMockupErrors,
     schemaInferingLoading,
     schemaInferingErrors,
     connectors,
@@ -417,6 +437,7 @@ export const useConsoleStore = defineStore('console', () => {
     sendMessage,
     extractConcepts,
     ensureBriefingPreview,
+    ensureBriefingMockup,
     generateBriefing,
     clearBriefingError,
     generateSchemaInfering,

@@ -11,12 +11,10 @@ import {
   Server,
   ShieldCheck,
   User,
-  Wand2,
 } from 'lucide-vue-next'
 import { useConsoleStore } from '@/stores/console'
 import type {
   ConnectorMetadata,
-  ConnectorType,
   McpServer,
   McpServerTransport,
   TaskDetail,
@@ -47,8 +45,8 @@ const mentionCategories: Array<{
 }> = [
   {
     key: 'connector',
-    title: 'Connectors',
-    description: 'Published company data sources',
+    title: 'OpenMetadata',
+    description: 'Published metadata catalog entries',
     icon: Plug,
   },
   {
@@ -64,7 +62,6 @@ const props = defineProps<{
 }>()
 
 const store = useConsoleStore()
-const extracted = ref<string[]>([])
 const editorHasContent = ref(false)
 const scrollEl = ref<HTMLElement | null>(null)
 const editorEl = ref<HTMLElement | null>(null)
@@ -77,8 +74,6 @@ let blurTimer: number | undefined
 const sending = computed(() => Boolean(store.sendingTaskIds[props.task.summary.id]))
 const sendError = computed(() => store.sendErrors[props.task.summary.id] ?? null)
 const canSend = computed(() => editorHasContent.value && !sending.value)
-const extracting = computed(() => Boolean(store.extractingTaskIds[props.task.summary.id]))
-const extractError = computed(() => store.extractErrors[props.task.summary.id] ?? null)
 
 const publishedConnectors = computed(() =>
   store.connectors.filter((connector) => connector.published),
@@ -108,7 +103,8 @@ const filteredMentionConnectors = computed(() => {
     (connector) =>
       connector.name.toLowerCase().includes(query) ||
       connector.id.toLowerCase().includes(query) ||
-      connectorTypeLabel(connector.type).toLowerCase().includes(query),
+      connector.domain.toLowerCase().includes(query) ||
+      connector.subDomain.toLowerCase().includes(query),
   )
 })
 
@@ -183,12 +179,6 @@ function linkifyParts(content: string): MessagePart[] {
     parts.push({ type: 'text', text: content.slice(lastIndex) })
   }
   return parts.length > 0 ? parts : [{ type: 'text', text: content }]
-}
-
-function connectorTypeLabel(type: ConnectorType): string {
-  if (type === 'collibra') return 'Collibra'
-  if (type === 'mariadb') return 'MariaDB'
-  return 'PostgreSQL'
 }
 
 function transportLabel(transport: McpServerTransport): string {
@@ -475,7 +465,7 @@ function selectConnector(connector: ConnectorMetadata): void {
     category: 'connector',
     id: connector.id,
     name: connector.name,
-    meta: connectorTypeLabel(connector.type),
+    meta: `${connector.domain} / ${connector.subDomain}`,
   })
 }
 
@@ -572,13 +562,6 @@ function handleKeydown(event: KeyboardEvent): void {
   }
 }
 
-async function handleExtract(): Promise<void> {
-  if (extracting.value) return
-  extracted.value = []
-  const concepts = await store.extractConcepts(props.task.summary.id)
-  extracted.value = concepts
-}
-
 watch(
   () => [props.task.messages.length, sending.value],
   () => {
@@ -610,7 +593,6 @@ watch(
   () => {
     if (editorEl.value) editorEl.value.innerHTML = ''
     editorHasContent.value = false
-    extracted.value = []
     mention.value = null
     activeIndex.value = 0
     void scrollToBottom()
@@ -677,14 +659,6 @@ onBeforeUnmount(() => {
         <AlertCircle :size="14" />
         <span>{{ sendError }}</span>
       </div>
-      <div v-if="extracted.length > 0" class="extracted" aria-live="polite">
-        <span class="extracted__label">Extracted concepts</span>
-        <div class="extracted__chips">
-          <span v-for="concept in extracted" :key="concept" class="extracted__chip">
-            {{ concept }}
-          </span>
-        </div>
-      </div>
       <div class="composer-shell">
         <div v-if="mention" class="mention-list" @mousedown.prevent>
           <div class="mention-list__header">
@@ -711,7 +685,7 @@ onBeforeUnmount(() => {
                 />
                 {{
                   mention.category === 'connector'
-                    ? 'Reference a connector'
+                    ? 'Reference OpenMetadata'
                     : mention.category === 'mcp'
                       ? 'Reference an MCP server'
                       : 'Reference a source'
@@ -770,20 +744,21 @@ onBeforeUnmount(() => {
           <template v-else-if="mention.category === 'connector'">
             <div v-if="mentionLoading" class="mention-list__state">
               <Loader2 :size="14" class="spin" />
-              Loading connectors…
+              Loading OpenMetadata…
             </div>
             <div v-else-if="mentionLoadError" class="mention-list__state">
               <AlertCircle :size="14" />
-              <span>Unable to load connectors.</span>
+              <span>Unable to load OpenMetadata.</span>
               <button type="button" class="mention-list__retry" @click="retryMentionLoad">
                 Retry
               </button>
             </div>
             <div v-else-if="filteredMentionConnectors.length === 0" class="mention-list__state">
               <span v-if="publishedConnectors.length === 0">
-                No published connectors yet. Publish connectors on the Connectors page first.
+                No published OpenMetadata entries yet. Publish entries on the OpenMetadata page
+                first.
               </span>
-              <span v-else>No published connectors match “{{ mention.query }}”.</span>
+              <span v-else>No published OpenMetadata entries match “{{ mention.query }}”.</span>
             </div>
             <div
               v-else
@@ -791,7 +766,7 @@ onBeforeUnmount(() => {
               ref="mentionListEl"
               class="mention-list__items"
               role="listbox"
-              aria-label="Published connectors"
+              aria-label="Published OpenMetadata entries"
             >
               <button
                 v-for="(connector, index) in filteredMentionConnectors"
@@ -806,8 +781,7 @@ onBeforeUnmount(() => {
                 @mousedown.prevent="selectConnector(connector)"
               >
                 <span
-                  class="mention-item__avatar"
-                  :class="`mention-avatar--${connector.type}`"
+                  class="mention-item__avatar mention-avatar--metadata"
                   aria-hidden="true"
                 >
                   {{ connector.name.charAt(0).toUpperCase() }}
@@ -815,16 +789,14 @@ onBeforeUnmount(() => {
                 <span class="mention-item__body">
                   <span class="mention-item__top">
                     <span class="mention-item__name">{{ connector.name }}</span>
-                    <span class="mention-item__type" :class="`mention-type--${connector.type}`">
-                      {{ connectorTypeLabel(connector.type) }}
+                    <span class="mention-item__type mention-type--domain">
+                      {{ connector.domain }}
                     </span>
                   </span>
                   <span class="mention-item__bottom">
                     <code class="mention-item__id">{{ connector.id }}</code>
                     <span class="mention-item__sep" aria-hidden="true">·</span>
-                    <span class="mention-item__layer">
-                      {{ connector.visibleLayer === 'schema' ? 'Schema layer' : 'Data layer' }}
-                    </span>
+                    <span class="mention-item__layer">{{ connector.subDomain }}</span>
                   </span>
                 </span>
               </button>
@@ -926,28 +898,8 @@ onBeforeUnmount(() => {
       </div>
       <div class="composer-meta">
         <p class="composer__hint">
-          Enter to send · Shift + Enter for a new line · @ to reference a connector or MCP server
+          Enter to send · Shift + Enter for a new line · @ to reference OpenMetadata or MCP server
         </p>
-        <div class="composer-meta__actions">
-          <span v-if="extractError" class="extract-error" role="alert">{{ extractError }}</span>
-          <span class="tooltip-wrap">
-            <button
-              type="button"
-              class="extract-btn"
-              :disabled="extracting"
-              aria-describedby="extract-concepts-tooltip"
-              @click="handleExtract"
-            >
-              <Loader2 v-if="extracting" :size="14" class="spin" />
-              <Wand2 v-else :size="14" />
-              {{ extracting ? 'Extracting…' : 'Extract Concepts' }}
-            </button>
-            <span id="extract-concepts-tooltip" role="tooltip" class="extract-tooltip">
-              Analyze this conversation and extract the glossary terms and relationships learned
-              from your statements, so you can review them before they are persisted.
-            </span>
-          </span>
-        </div>
       </div>
     </div>
   </div>
@@ -1316,6 +1268,17 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 700;
   flex-shrink: 0;
+}
+
+.mention-avatar--metadata {
+  background: linear-gradient(135deg, #eef2ff 0%, #f5f3ff 100%);
+  color: var(--accent-strong);
+}
+
+.mention-type--domain {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+  color: #4338ca;
 }
 
 .mention-avatar--collibra {

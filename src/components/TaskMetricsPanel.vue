@@ -27,8 +27,8 @@ const metrics = computed(() => props.task.metrics)
           {{ metrics.expertName.charAt(0) }}
         </span>
         <div class="expert-row__text">
-          <p class="eyebrow">Active domain</p>
-          <p class="expert-row__name">Domain - {{ metrics.expertName }}</p>
+          <p class="eyebrow">Active ontology</p>
+          <p class="expert-row__name">Ontology - {{ metrics.expertName }}</p>
         </div>
       </div>
 
@@ -74,7 +74,7 @@ const metrics = computed(() => props.task.metrics)
     <footer v-if="isSpecialTask" class="metrics-panel__footer">
       <RouterLink :to="`/domains/${metrics.expertId}`" class="expert-link-btn">
         <Network :size="16" />
-        Open Domain
+        Open Ontology
       </RouterLink>
     </footer>
   </div>

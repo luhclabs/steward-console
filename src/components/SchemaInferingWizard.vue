@@ -7,7 +7,6 @@ import {
   Check,
   CheckCircle2,
   Database,
-  Layers,
   Loader2,
   RotateCw,
   Sparkles,
@@ -15,7 +14,6 @@ import {
 } from 'lucide-vue-next'
 import { useConsoleStore } from '@/stores/console'
 import type {
-  ConnectorType,
   ExpertDetail,
   SchemaInferingConflict,
   SchemaInferingDecision,
@@ -51,12 +49,6 @@ const applyError = ref<string | null>(null)
 const connectors = computed(() => store.connectors)
 const connectorsLoading = computed(() => store.connectorsLoading)
 const connectorsError = computed(() => store.connectorsError)
-
-const connectorTypeLabels: Record<ConnectorType, string> = {
-  collibra: 'Collibra',
-  mariadb: 'MariaDB',
-  postgresql: 'PostgreSQL',
-}
 
 const resolvedCount = computed(
   () => conflicts.value.filter((conflict) => isResolved(conflict)).length,
@@ -154,7 +146,9 @@ async function goReview(): Promise<void> {
     step.value = 2
   } catch (error) {
     previewError.value =
-      error instanceof Error ? error.message : 'Unable to analyze the selected data sources.'
+      error instanceof Error
+        ? error.message
+        : 'Unable to analyze the selected OpenMetadata entries.'
   } finally {
     loadingConflicts.value = false
   }
@@ -242,8 +236,8 @@ onBeforeUnmount(() => {
                 Schema Infering · {{ domainName }}
               </h2>
               <p class="wizard__subtitle">
-                Choose the data sources to infer from, then resolve any semantic conflicts with
-                the existing {{ domainName }} ontology.
+                Choose OpenMetadata entries to infer from, then resolve any semantic conflicts
+                with the existing {{ domainName }} ontology.
               </p>
             </div>
           </div>
@@ -271,7 +265,7 @@ onBeforeUnmount(() => {
               <Check v-if="step === 2" :size="12" :stroke-width="3" />
               <template v-else>1</template>
             </span>
-            Data sources
+            OpenMetadata
           </button>
           <span class="wizard-step__line" aria-hidden="true"></span>
           <button
@@ -291,24 +285,24 @@ onBeforeUnmount(() => {
         <div class="wizard__body">
           <div v-if="step === 1" class="step-panel">
             <div class="step-intro">
-              <h3>Select data sources</h3>
+              <h3>Select OpenMetadata</h3>
               <p>
-                Pick one or more connectors whose schema metadata should be read to infer new
-                glossary knowledge for this domain.
+                Pick one or more OpenMetadata entries whose schema metadata should be read to
+                infer new glossary knowledge for this ontology.
               </p>
             </div>
 
             <div v-if="connectorsLoading" class="wizard-state" aria-busy="true">
               <Loader2 :size="20" class="spin" />
-              <p class="wizard-state__title">Loading connectors…</p>
-              <p class="wizard-state__text">Fetching available data sources from Connectors.</p>
+              <p class="wizard-state__title">Loading OpenMetadata…</p>
+              <p class="wizard-state__text">Fetching available OpenMetadata entries.</p>
             </div>
 
             <div v-else-if="connectorsError" class="wizard-state" role="alert">
               <span class="wizard-state__icon wizard-state__icon--error" aria-hidden="true">
                 <AlertCircle :size="20" />
               </span>
-              <p class="wizard-state__title">Unable to load connectors</p>
+              <p class="wizard-state__title">Unable to load OpenMetadata</p>
               <p class="wizard-state__text">{{ connectorsError }}</p>
               <button type="button" class="wizard-state__btn" @click="retryConnectors">
                 <RotateCw :size="14" />
@@ -320,9 +314,9 @@ onBeforeUnmount(() => {
               <span class="wizard-state__icon" aria-hidden="true">
                 <Database :size="20" />
               </span>
-              <p class="wizard-state__title">No connectors available</p>
+              <p class="wizard-state__title">No OpenMetadata entries available</p>
               <p class="wizard-state__text">
-                Add a connector in Connectors before running schema infering.
+                Add an entry in OpenMetadata before running schema infering.
               </p>
             </div>
 
@@ -343,8 +337,11 @@ onBeforeUnmount(() => {
                 <span class="connector-option__body">
                   <span class="connector-option__head">
                     <span class="connector-option__name">{{ connector.name }}</span>
-                    <span class="connector-option__badge">
-                      {{ connectorTypeLabels[connector.type] }}
+                    <span class="connector-option__badge connector-option__badge--domain">
+                      {{ connector.domain }}
+                    </span>
+                    <span class="connector-option__badge connector-option__badge--subdomain">
+                      {{ connector.subDomain }}
                     </span>
                     <span
                       class="connector-option__badge"
@@ -358,12 +355,7 @@ onBeforeUnmount(() => {
                     </span>
                   </span>
                   <code class="connector-option__id">{{ connector.id }}</code>
-                  <span class="connector-option__meta">
-                    <Layers :size="12" />
-                    {{ connector.visibleLayer === 'schema' ? 'Schema layer' : 'Data layer' }}
-                    <span aria-hidden="true">·</span>
-                    Updated {{ connector.updatedAt }}
-                  </span>
+                  <span class="connector-option__meta">Updated {{ connector.updatedAt }}</span>
                 </span>
               </button>
             </div>
@@ -379,8 +371,9 @@ onBeforeUnmount(() => {
               <div>
                 <h3>Review semantic conflicts</h3>
                 <p>
-                  Compare the meaning inferred from the selected data sources with the existing
-                  {{ domainName }} ontology. Accept one side, or write your own definition.
+                  Compare the meaning inferred from the selected OpenMetadata entries with the
+                  existing {{ domainName }} ontology. Accept one side, or write your own
+                  definition.
                 </p>
               </div>
               <span class="conflict-progress">
@@ -394,8 +387,8 @@ onBeforeUnmount(() => {
               </span>
               <p class="wizard-state__title">No meaning conflicts detected</p>
               <p class="wizard-state__text">
-                The selected data sources align with the existing {{ domainName }} ontology. You
-                can confirm to finish.
+                The selected OpenMetadata entries align with the existing {{ domainName }}
+                ontology. You can confirm to finish.
               </p>
             </div>
 
@@ -528,8 +521,8 @@ onBeforeUnmount(() => {
         <footer class="wizard__footer">
           <p class="wizard__footer-hint">
             <template v-if="step === 1">
-              {{ selectedIds.length }} connector{{ selectedIds.length === 1 ? '' : 's' }}
-              selected
+              {{ selectedIds.length }} OpenMetadata
+              {{ selectedIds.length === 1 ? 'entry' : 'entries' }} selected
             </template>
             <template v-else-if="conflicts.length > 0 && !allResolved">
               Resolve all conflicts to confirm
@@ -961,6 +954,16 @@ onBeforeUnmount(() => {
   font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+.connector-option__badge--domain {
+  background: #eef2ff;
+  color: #4338ca;
+}
+
+.connector-option__badge--subdomain {
+  background: #f0f9ff;
+  color: #0369a1;
 }
 
 .connector-option__badge--published {

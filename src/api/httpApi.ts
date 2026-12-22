@@ -66,6 +66,11 @@ export const httpApi: ConsoleApi = {
       `/experts/${encodeURIComponent(expertId)}/briefing/preview`,
     )
   },
+  getBriefingMockup(expertId) {
+    return request<TaskDetail>(
+      `/experts/${encodeURIComponent(expertId)}/briefing/mockup`,
+    )
+  },
   createSchemaInfering(expertId) {
     return request<TaskSummary>(`/experts/${encodeURIComponent(expertId)}/schema-infering`, {
       method: 'POST',

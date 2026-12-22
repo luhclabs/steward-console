@@ -82,7 +82,7 @@ function handleConfirm(): void {
           <p class="eyebrow">Briefing Guide</p>
           <h2 id="briefing-guide-title" class="guide-hero__title">Briefing · {{ expertName }}</h2>
           <p class="guide-hero__subtitle">
-            A quick tour before you start briefing the {{ expertName }} domain.
+            A quick tour before you start briefing the {{ expertName }} ontology.
           </p>
         </div>
       </div>
@@ -96,7 +96,7 @@ function handleConfirm(): void {
         </div>
         <p>
           In a briefing task, you share relevant business knowledge with the {{ expertName }}
-          domain. The domain learns from your statements and distills them into ontology
+          ontology. The ontology learns from your statements and distills them into ontology
           semantics. You can also quiz it like an exam — testing whether its understanding of each
           glossary term and relationship is aligned with yours.
         </p>
@@ -108,8 +108,8 @@ function handleConfirm(): void {
             <GraduationCap :size="18" />
           </span>
           <div>
-            <h4>Teach the domain</h4>
-            <p>Explain how your domain works — the domain turns your statements into ontology semantics.</p>
+            <h4>Teach the ontology</h4>
+            <p>Explain how your ontology works — the ontology turns your statements into ontology semantics.</p>
           </div>
         </div>
         <div class="guide-mode-card">
@@ -118,7 +118,7 @@ function handleConfirm(): void {
           </span>
           <div>
             <h4>Quiz like an exam</h4>
-            <p>Check that the domain’s grasp of glossary terms and relationships matches your own.</p>
+            <p>Check that the ontology’s grasp of glossary terms and relationships matches your own.</p>
           </div>
         </div>
       </div>
@@ -152,8 +152,8 @@ function handleConfirm(): void {
               <Database :size="17" />
             </span>
             <div>
-              <h3>The ontology behind the {{ expertName }} domain</h3>
-              <p>A snapshot of the knowledge this domain already holds — and where it is strongest.</p>
+              <h3>The ontology behind the {{ expertName }} ontology</h3>
+              <p>A snapshot of the knowledge this ontology already holds — and where it is strongest.</p>
             </div>
           </div>
 
@@ -191,7 +191,7 @@ function handleConfirm(): void {
             </div>
 
             <div class="ontology-block">
-              <p class="ontology-block__label">What this domain excels at</p>
+              <p class="ontology-block__label">What this ontology excels at</p>
               <ul v-if="briefing.ontology.strengths.length > 0" class="strength-list">
                 <li v-for="strength in briefing.ontology.strengths" :key="strength">
                   <CheckCircle2 :size="15" />
@@ -199,8 +199,8 @@ function handleConfirm(): void {
                 </li>
               </ul>
               <p v-else class="ontology-empty">
-                No strengths captured yet. Start a briefing or schema infering task to build this
-                domain’s ontology.
+                No strengths captured yet. Use Briefing or Schema Infering to build this
+                ontology’s knowledge base.
               </p>
             </div>
 
@@ -230,7 +230,7 @@ function handleConfirm(): void {
               <h3>Write clear, unambiguous statements</h3>
               <p>
                 The briefing agent converts every natural-language statement into ontology
-                knowledge for the domain.
+                knowledge for the ontology.
               </p>
             </div>
           </div>
@@ -238,7 +238,7 @@ function handleConfirm(): void {
           <div class="statement-tip">
             <Lightbulb :size="16" />
             <p>
-              One idea per statement, explicit scope and conditions, and exact domain terms.
+              One idea per statement, explicit scope and conditions, and exact ontology terms.
               Unambiguous input produces cleaner ontology mappings.
             </p>
           </div>
@@ -285,7 +285,7 @@ function handleConfirm(): void {
             </span>
             <div>
               <h3>How a briefing session works</h3>
-              <p>From your first statement to a glossary persisted in the domain’s ontology.</p>
+              <p>From your first statement to a glossary persisted in the ontology knowledge base.</p>
             </div>
           </div>
 
@@ -327,7 +327,7 @@ function handleConfirm(): void {
             <CheckCircle2 :size="17" />
           </span>
           <div>
-            <p class="guide-footer-title">Ready to brief the {{ expertName }} domain?</p>
+            <p class="guide-footer-title">Ready to brief the {{ expertName }} ontology?</p>
             <p class="guide-footer-hint">
               Confirm to add a Briefing task and enter the briefing chat.
             </p>

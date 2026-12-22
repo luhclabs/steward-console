@@ -6,31 +6,23 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
-  Layers,
   Loader2,
   Pencil,
   Plug,
   Plus,
   RotateCw,
   Search,
-  Table2,
 } from 'lucide-vue-next'
 import ConnectorFormModal from '@/components/ConnectorFormModal.vue'
 import { useConsoleStore } from '@/stores/console'
-import type {
-  ConnectorMetadata,
-  ConnectorMetadataInput,
-  ConnectorType,
-  ConnectorVisibleLayer,
-} from '@/types'
+import type { ConnectorMetadata, ConnectorMetadataInput } from '@/types'
 
-type TypeFilter = 'all' | ConnectorType
 type StatusFilter = 'all' | 'published' | 'draft'
 
 const store = useConsoleStore()
 
 const searchQuery = ref('')
-const typeFilter = ref<TypeFilter>('all')
+const domainFilter = ref('all')
 const statusFilter = ref<StatusFilter>('all')
 const copiedId = ref<string | null>(null)
 
@@ -53,15 +45,23 @@ const stats = computed(() => {
   return { total, published, unpublished: total - published }
 })
 
+const domainOptions = computed(() => {
+  const domains = new Set(store.connectors.map((connector) => connector.domain).filter(Boolean))
+  return [...domains].sort((a, b) => a.localeCompare(b))
+})
+
 const filteredConnectors = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
   return store.connectors.filter((connector) => {
-    if (typeFilter.value !== 'all' && connector.type !== typeFilter.value) return false
+    if (domainFilter.value !== 'all' && connector.domain !== domainFilter.value) return false
     if (statusFilter.value === 'published' && !connector.published) return false
     if (statusFilter.value === 'draft' && connector.published) return false
     if (!query) return true
     return (
-      connector.name.toLowerCase().includes(query) || connector.id.toLowerCase().includes(query)
+      connector.name.toLowerCase().includes(query) ||
+      connector.id.toLowerCase().includes(query) ||
+      connector.domain.toLowerCase().includes(query) ||
+      connector.subDomain.toLowerCase().includes(query)
     )
   })
 })
@@ -69,25 +69,9 @@ const filteredConnectors = computed(() => {
 const hasActiveFilters = computed(
   () =>
     searchQuery.value.trim() !== '' ||
-    typeFilter.value !== 'all' ||
+    domainFilter.value !== 'all' ||
     statusFilter.value !== 'all',
 )
-
-function connectorTypeLabel(type: ConnectorType): string {
-  if (type === 'collibra') return 'Collibra'
-  if (type === 'mariadb') return 'MariaDB'
-  return 'PostgreSQL'
-}
-
-function layerLabel(layer: ConnectorVisibleLayer): string {
-  return layer === 'schema' ? 'Schema' : 'Data'
-}
-
-function layerDescription(layer: ConnectorVisibleLayer): string {
-  return layer === 'schema'
-    ? 'Schema layer: metadata and structure only'
-    : 'Data layer: access to business data'
-}
 
 function showToast(message: string, tone: 'success' | 'error' = 'success'): void {
   toast.value = { message, tone }
@@ -99,7 +83,7 @@ function showToast(message: string, tone: 'success' | 'error' = 'success'): void
 
 function resetFilters(): void {
   searchQuery.value = ''
-  typeFilter.value = 'all'
+  domainFilter.value = 'all'
   statusFilter.value = 'all'
 }
 
@@ -112,7 +96,7 @@ async function copyConnectorId(id: string): Promise<void> {
       copiedId.value = null
     }, 1600)
   } catch {
-    showToast('Unable to copy connector ID.', 'error')
+    showToast('Unable to copy entry ID.', 'error')
   }
 }
 
@@ -188,18 +172,19 @@ onBeforeUnmount(() => {
           <Plug :size="21" />
         </span>
         <div>
-          <p class="eyebrow">Data Channels</p>
-          <h1>Connectors</h1>
+          <p class="eyebrow">Metadata Catalog</p>
+          <h1>OpenMetadata</h1>
           <p class="page-head__subtitle">
-            Configure the company’s supported data source connectors. Published connectors can be
-            referenced by name or ID in task conversations, so the agent can identify the right
-            data channel with less back-and-forth.
+            Configure the company’s OpenMetadata catalog entries with domain and sub-domain
+            classification. Published entries can be referenced by name or ID in task
+            conversations, so the agent can identify the right data channel with less
+            back-and-forth.
           </p>
         </div>
       </div>
       <button type="button" class="btn-primary" @click="openCreateModal">
         <Plus :size="16" />
-        Add Connector
+        Add Entry
       </button>
     </header>
 
@@ -209,7 +194,7 @@ onBeforeUnmount(() => {
           <Plug :size="18" />
         </span>
         <div>
-          <p class="stat-card__label">Total connectors</p>
+          <p class="stat-card__label">Total entries</p>
           <p class="stat-card__value">{{ stats.total }}</p>
         </div>
       </div>
@@ -233,25 +218,25 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <section class="table-panel panel" aria-label="Connector metadata list">
+    <section class="table-panel panel" aria-label="OpenMetadata list">
       <div class="table-toolbar">
         <div class="search-box">
           <Search :size="15" aria-hidden="true" />
           <input
             v-model="searchQuery"
             type="search"
-            placeholder="Search by connector name or ID..."
-            aria-label="Search connectors"
+            placeholder="Search by name, ID, domain, or sub-domain..."
+            aria-label="Search OpenMetadata"
           />
         </div>
         <div class="filters">
           <label class="filter-select">
-            <span class="sr-only">Filter by connector type</span>
-            <select v-model="typeFilter">
-              <option value="all">All types</option>
-              <option value="collibra">Collibra</option>
-              <option value="mariadb">MariaDB</option>
-              <option value="postgresql">PostgreSQL</option>
+            <span class="sr-only">Filter by domain</span>
+            <select v-model="domainFilter">
+              <option value="all">All domains</option>
+              <option v-for="domain in domainOptions" :key="domain" :value="domain">
+                {{ domain }}
+              </option>
             </select>
             <ChevronDown :size="14" class="filter-select__icon" aria-hidden="true" />
           </label>
@@ -267,7 +252,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="showSkeleton" class="table-skeleton" aria-busy="true" aria-label="Loading connectors">
+      <div v-if="showSkeleton" class="table-skeleton" aria-busy="true" aria-label="Loading OpenMetadata">
         <span v-for="row in 5" :key="row" class="skeleton table-skeleton__row"></span>
       </div>
 
@@ -275,7 +260,7 @@ onBeforeUnmount(() => {
         <span class="table-state__icon table-state__icon--error" aria-hidden="true">
           <AlertCircle :size="21" />
         </span>
-        <p class="table-state__title">Unable to load connectors</p>
+        <p class="table-state__title">Unable to load OpenMetadata</p>
         <p class="table-state__text">{{ store.connectorsError }}</p>
         <button type="button" class="table-state__btn" @click="retryLoad">
           <RotateCw :size="14" />
@@ -288,13 +273,13 @@ onBeforeUnmount(() => {
           <Search :size="20" />
         </span>
         <p class="table-state__title">
-          {{ hasActiveFilters ? 'No matching connectors' : 'No connectors configured yet' }}
+          {{ hasActiveFilters ? 'No matching entries' : 'No OpenMetadata entries configured yet' }}
         </p>
         <p class="table-state__text">
           {{
             hasActiveFilters
               ? 'Try a different search term or clear the active filters.'
-              : 'Add your first connector so users can reference it in task conversations.'
+              : 'Add your first OpenMetadata entry so users can reference it in task conversations.'
           }}
         </p>
         <button v-if="hasActiveFilters" type="button" class="table-state__btn" @click="resetFilters">
@@ -308,8 +293,8 @@ onBeforeUnmount(() => {
             <tr>
               <th>Connector Name</th>
               <th>Connector ID</th>
-              <th>Connector Type</th>
-              <th>Visible Layer</th>
+              <th>Domain</th>
+              <th>Sub-domain</th>
               <th>Published</th>
               <th class="col-actions"><span class="sr-only">Actions</span></th>
             </tr>
@@ -318,11 +303,7 @@ onBeforeUnmount(() => {
             <tr v-for="connector in filteredConnectors" :key="connector.id">
               <td>
                 <div class="name-cell">
-                  <span
-                    class="name-cell__avatar"
-                    :class="`avatar--${connector.type}`"
-                    aria-hidden="true"
-                  >
+                  <span class="name-cell__avatar avatar--metadata" aria-hidden="true">
                     {{ connector.name.charAt(0).toUpperCase() }}
                   </span>
                   <span class="name-cell__text">{{ connector.name }}</span>
@@ -334,11 +315,11 @@ onBeforeUnmount(() => {
                   <button
                     type="button"
                     class="copy-btn"
-                    :title="copiedId === connector.id ? 'Copied' : 'Copy connector ID'"
+                    :title="copiedId === connector.id ? 'Copied' : 'Copy entry ID'"
                     :aria-label="
                       copiedId === connector.id
-                        ? 'Connector ID copied'
-                        : `Copy connector ID ${connector.id}`
+                        ? 'Entry ID copied'
+                        : `Copy entry ID ${connector.id}`
                     "
                     @click="copyConnectorId(connector.id)"
                   >
@@ -348,23 +329,13 @@ onBeforeUnmount(() => {
                 </span>
               </td>
               <td>
-                <span class="type-badge" :class="`type-badge--${connector.type}`">
-                  <span class="type-badge__dot" aria-hidden="true"></span>
-                  {{ connectorTypeLabel(connector.type) }}
+                <span class="domain-badge">
+                  <span class="domain-badge__dot" aria-hidden="true"></span>
+                  {{ connector.domain }}
                 </span>
               </td>
               <td>
-                <span
-                  class="layer-badge"
-                  :class="`layer-badge--${connector.visibleLayer}`"
-                  :title="layerDescription(connector.visibleLayer)"
-                >
-                  <component
-                    :is="connector.visibleLayer === 'schema' ? Layers : Table2"
-                    :size="13"
-                  />
-                  {{ layerLabel(connector.visibleLayer) }}
-                </span>
+                <span class="subdomain-badge">{{ connector.subDomain }}</span>
               </td>
               <td>
                 <div class="publish-cell">
@@ -400,7 +371,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="icon-btn"
-                  title="Edit connector"
+                  title="Edit entry"
                   :aria-label="`Edit ${connector.name}`"
                   @click="openEditModal(connector)"
                 >
@@ -413,7 +384,7 @@ onBeforeUnmount(() => {
       </div>
 
       <footer v-if="store.connectorsLoaded && !showError" class="table-footer">
-        Showing {{ filteredConnectors.length }} of {{ store.connectors.length }} connectors
+        Showing {{ filteredConnectors.length }} of {{ store.connectors.length }} OpenMetadata entries
       </footer>
     </section>
 
@@ -725,19 +696,9 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-.avatar--collibra {
-  background: #f5f3ff;
-  color: #7c3aed;
-}
-
-.avatar--mariadb {
-  background: #e0f2fe;
-  color: #0284c7;
-}
-
-.avatar--postgresql {
-  background: #e0e7ff;
-  color: #4338ca;
+.avatar--metadata {
+  background: linear-gradient(135deg, #eef2ff 0%, #f5f3ff 100%);
+  color: var(--accent-strong);
 }
 
 .name-cell__text {
@@ -781,65 +742,38 @@ onBeforeUnmount(() => {
   color: var(--accent-strong);
 }
 
-.type-badge {
+.domain-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 3px 8px;
   border-radius: var(--radius-pill);
-  border: 1px solid;
+  border: 1px solid #c7d2fe;
+  background: #eef2ff;
+  color: #4338ca;
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
 }
 
-.type-badge__dot {
+.domain-badge__dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: currentColor;
 }
 
-.type-badge--collibra {
-  background: #f5f3ff;
-  border-color: #ddd6fe;
-  color: #6d28d9;
-}
-
-.type-badge--mariadb {
-  background: #e0f2fe;
-  border-color: #bae6fd;
-  color: #0369a1;
-}
-
-.type-badge--postgresql {
-  background: #e0e7ff;
-  border-color: #c7d2fe;
-  color: #4338ca;
-}
-
-.layer-badge {
+.subdomain-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   padding: 3px 8px;
   border-radius: var(--radius-pill);
-  border: 1px solid;
+  border: 1px solid #bae6fd;
+  background: #f0f9ff;
+  color: #0369a1;
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
-}
-
-.layer-badge--schema {
-  background: #f8fafc;
-  border-color: var(--border-strong);
-  color: #475569;
-}
-
-.layer-badge--data {
-  background: #ecfdf5;
-  border-color: #a7f3d0;
-  color: #047857;
 }
 
 .publish-cell {

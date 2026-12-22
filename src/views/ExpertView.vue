@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import {
   AlertCircle,
   ArrowLeft,
@@ -9,7 +9,7 @@ import {
   Sparkles,
   Table2,
 } from 'lucide-vue-next'
-import BriefingPanel from '@/components/BriefingPanel.vue'
+import BriefingModal from '@/components/BriefingModal.vue'
 import ConceptGraph from '@/components/ConceptGraph.vue'
 import GlossaryPanel from '@/components/GlossaryPanel.vue'
 import GlossaryTable from '@/components/GlossaryTable.vue'
@@ -18,7 +18,6 @@ import { useConsoleStore } from '@/stores/console'
 import type { ExpertDetail } from '@/types'
 
 const route = useRoute()
-const router = useRouter()
 const store = useConsoleStore()
 
 const expertId = computed(() => String(route.params.domainId ?? ''))
@@ -28,24 +27,13 @@ const error = computed(() => store.expertErrors[expertId.value] ?? null)
 const selectedId = ref('')
 const showTableView = ref(false)
 
-const showBriefingGuide = ref(false)
-const briefingPreview = computed(() => store.briefingPreviews[expertId.value] ?? null)
-const briefingPreviewLoading = computed(() =>
-  Boolean(store.briefingPreviewLoading[expertId.value]),
-)
-const briefingPreviewError = computed(() => store.briefingPreviewErrors[expertId.value] ?? null)
-const generatingBriefing = computed(() => Boolean(store.briefingLoading[expertId.value]))
-const briefingActionError = computed(() => store.briefingErrors[expertId.value] ?? null)
-const briefingGuideError = computed(
-  () => briefingActionError.value ?? briefingPreviewError.value,
-)
-
+const showBriefingModal = ref(false)
 const showInferingWizard = ref(false)
 
 watch(
   expertId,
   (id) => {
-    showBriefingGuide.value = false
+    showBriefingModal.value = false
     showInferingWizard.value = false
     showTableView.value = false
     void store.ensureExpert(id)
@@ -63,30 +51,14 @@ watch(
   { immediate: true },
 )
 
-function openBriefingGuide(): void {
+function openBriefingModal(): void {
   if (!expert.value) return
-  store.clearBriefingError(expert.value.id)
-  showBriefingGuide.value = true
-  void store.ensureBriefingPreview(expert.value.id)
+  showBriefingModal.value = true
+  void store.ensureBriefingMockup(expert.value.id)
 }
 
-function closeBriefingGuide(): void {
-  if (generatingBriefing.value) return
-  showBriefingGuide.value = false
-}
-
-function retryBriefingPreview(): void {
-  if (!expert.value) return
-  void store.ensureBriefingPreview(expert.value.id, true)
-}
-
-async function handleBriefingConfirm(): Promise<void> {
-  if (!expert.value || generatingBriefing.value || !briefingPreview.value) return
-  const summary = await store.generateBriefing(expert.value.id)
-  if (summary) {
-    showBriefingGuide.value = false
-    await router.push({ name: 'task', params: { taskId: summary.id } })
-  }
+function closeBriefingModal(): void {
+  showBriefingModal.value = false
 }
 
 function openInferingWizard(): void {
@@ -135,7 +107,7 @@ function handleInferingApplied(updated: ExpertDetail): void {
       </button>
     </div>
 
-    <div v-if="loading" class="panel graph-skeleton" aria-busy="true" aria-label="Loading domain">
+    <div v-if="loading" class="panel graph-skeleton" aria-busy="true" aria-label="Loading ontology">
       <div class="graph-skeleton__header">
         <span class="skeleton graph-skeleton__title"></span>
         <span class="skeleton graph-skeleton__chip"></span>
@@ -149,11 +121,11 @@ function handleInferingApplied(updated: ExpertDetail): void {
 
     <div v-else-if="error" class="panel expert-empty" role="alert">
       <span class="expert-empty__icon"><AlertCircle :size="22" /></span>
-      <h2 class="expert-empty__title">Domain unavailable</h2>
+      <h2 class="expert-empty__title">Ontology unavailable</h2>
       <p class="expert-empty__message">{{ error }}</p>
       <RouterLink to="/domains/loan" class="expert-empty__link">
         <ArrowLeft :size="15" />
-        Back to Loan domain
+        Back to Loan ontology
       </RouterLink>
     </div>
 
@@ -188,13 +160,13 @@ function handleInferingApplied(updated: ExpertDetail): void {
               <Database :size="18" />
               Schema Infering
             </button>
-            <button type="button" class="briefing-btn" @click="openBriefingGuide">
+            <button type="button" class="briefing-btn" @click="openBriefingModal">
               <Sparkles :size="17" />
               Briefing
             </button>
           </div>
           <p class="briefing-bar__hint">
-            Run schema infering or start a guided briefing for the {{ expert.name }} domain.
+            Run schema infering or open the briefing preview for the {{ expert.name }} ontology.
           </p>
         </div>
       </div>
@@ -226,8 +198,8 @@ function handleInferingApplied(updated: ExpertDetail): void {
               </span>
               <p class="graph-blank__title">No ontology concepts yet</p>
               <p class="graph-blank__text">
-                This domain starts with a clean slate. Launch a Briefing or Schema Infering task to
-                build its knowledge base.
+                This ontology starts with a clean slate. Use Briefing or Schema Infering to build
+                its knowledge base.
               </p>
             </div>
 
@@ -243,13 +215,13 @@ function handleInferingApplied(updated: ExpertDetail): void {
                 <Database :size="18" />
                 Schema Infering
               </button>
-              <button type="button" class="briefing-btn" @click="openBriefingGuide">
+              <button type="button" class="briefing-btn" @click="openBriefingModal">
                 <Sparkles :size="17" />
                 Briefing
               </button>
             </div>
             <p class="briefing-bar__hint">
-              Run schema infering or start a guided briefing for the {{ expert.name }} domain.
+              Run schema infering or open the briefing preview for the {{ expert.name }} ontology.
             </p>
           </div>
         </div>
@@ -260,18 +232,11 @@ function handleInferingApplied(updated: ExpertDetail): void {
       </div>
     </template>
 
-    <BriefingPanel
-      v-if="showBriefingGuide && expert"
-      :expert-name="expert.name"
-      :briefing="briefingPreview"
-      :glossary-count="expert.glossaryCount"
-      :links-count="expert.linksCount"
-      :loading="briefingPreviewLoading"
-      :error="briefingGuideError"
-      :saving="generatingBriefing"
-      @close="closeBriefingGuide"
-      @retry="retryBriefingPreview"
-      @confirm="handleBriefingConfirm"
+    <BriefingModal
+      v-if="showBriefingModal && expert"
+      :ontology-id="expert.id"
+      :ontology-name="expert.name"
+      @close="closeBriefingModal"
     />
 
     <SchemaInferingWizard

@@ -5,8 +5,6 @@ import type {
   ChatMessage,
   ConnectorMetadata,
   ConnectorMetadataInput,
-  ConnectorType,
-  ConnectorVisibleLayer,
   CreateExpertInput,
   CreateTaskInput,
   CreateTaskResult,
@@ -23,6 +21,7 @@ import type {
   TaskTemplate,
 } from '@/types'
 import {
+  briefingMockupFixtures,
   buildTaskDetail,
   connectorFixtures,
   createBriefingForExpert,
@@ -45,6 +44,12 @@ for (const fixture of taskFixtures) {
   tasks.set(detail.summary.id, detail)
 }
 
+const briefingMockups = new Map<string, TaskDetail>()
+for (const fixture of briefingMockupFixtures) {
+  const detail = buildTaskDetail(fixture)
+  briefingMockups.set(detail.summary.expertId, detail)
+}
+
 const connectors = new Map<string, ConnectorMetadata>()
 for (const fixture of connectorFixtures) {
   connectors.set(fixture.id, structuredClone(fixture))
@@ -56,8 +61,6 @@ for (const fixture of mcpServerFixtures) {
 }
 
 const CONNECTOR_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/
-const CONNECTOR_TYPES: ConnectorType[] = ['collibra', 'mariadb', 'postgresql']
-const CONNECTOR_LAYERS: ConnectorVisibleLayer[] = ['schema', 'data']
 
 const replyDelay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -72,7 +75,7 @@ function findTask(taskId: string): TaskDetail {
 function findExpert(expertId: string): ExpertDetail {
   const expert = experts.get(expertId)
   if (!expert) {
-    throw new ApiError(`Domain "${expertId}" was not found.`, 404)
+    throw new ApiError(`Ontology "${expertId}" was not found.`, 404)
   }
   return expert
 }
@@ -88,22 +91,24 @@ function findConnector(connectorId: string): ConnectorMetadata {
 function normalizeConnectorInput(input: ConnectorMetadataInput) {
   const name = typeof input?.name === 'string' ? input.name.trim() : ''
   const id = typeof input?.id === 'string' ? input.id.trim() : ''
+  const domain = typeof input?.domain === 'string' ? input.domain.trim() : ''
+  const subDomain = typeof input?.subDomain === 'string' ? input.subDomain.trim() : ''
 
   if (!name) {
     throw new ApiError('Connector name is required.', 400)
   }
-  if (!CONNECTOR_TYPES.includes(input.type)) {
-    throw new ApiError('Unsupported connector type.', 400)
+  if (!domain) {
+    throw new ApiError('Domain is required.', 400)
   }
-  if (!CONNECTOR_LAYERS.includes(input.visibleLayer)) {
-    throw new ApiError('Unsupported visible layer.', 400)
+  if (!subDomain) {
+    throw new ApiError('Sub-domain is required.', 400)
   }
 
   return {
     id,
     name,
-    type: input.type,
-    visibleLayer: input.visibleLayer,
+    domain,
+    subDomain,
     published: Boolean(input.published),
   }
 }
@@ -177,7 +182,7 @@ function deriveExpertName(requirement: string): string {
       .join(' ')
   }
   const fallback = requirement.trim()
-  if (!fallback) return 'New Domain'
+  if (!fallback) return 'New Ontology'
   return fallback.length > 16 ? `${fallback.slice(0, 16)}…` : fallback
 }
 
@@ -274,12 +279,12 @@ function composeAgentReply(expert: ExpertDetail, content: string): string {
   if (!examples) {
     return (
       connectorPrefix +
-      `The ${expert.name} domain does not have any ontology concepts yet. Start a Briefing or Schema Infering task to build its knowledge base, then I can answer questions about it.`
+      `The ${expert.name} ontology does not have any concepts yet. Use Briefing or Schema Infering to build its knowledge base, then I can answer questions about it.`
     )
   }
   return (
     connectorPrefix +
-    `Within the ${expert.name} domain, I can help you unpack how concepts such as ${examples} shape the current task. Could you narrow down which aspect you would like assessed?`
+    `Within the ${expert.name} ontology, I can help you unpack how concepts such as ${examples} shape the current task. Could you narrow down which aspect you would like assessed?`
   )
 }
 
@@ -338,6 +343,56 @@ function buildSchemaConflicts(expert: ExpertDetail): SchemaInferingConflict[] {
   }))
 }
 
+function buildGenericBriefingMockup(expert: ExpertDetail): TaskDetail {
+  const createdAt = new Date().toISOString()
+  const firstTerm = expert.glossary[0]
+  const messages: TaskDetail['messages'] = [
+    {
+      id: `briefing-${expert.id}-m1`,
+      role: 'agent',
+      content: `Briefing started for the ${expert.name} ontology. This ontology currently holds ${expert.glossaryCount} glossary terms and ${expert.linksCount} relationships.\n\nYou can either teach new business knowledge or quiz the ontology like an exam. I'll interpret each statement, check it against existing concepts for conflicts, and only persist new knowledge after you review and extract it.\n\nWhat would you like to do first?`,
+      createdAt,
+    },
+  ]
+
+  if (firstTerm) {
+    messages.push(
+      {
+        id: `briefing-${expert.id}-m2`,
+        role: 'user',
+        content: `Quiz: What does ${firstTerm.term} mean in this ontology?`,
+        createdAt,
+      },
+      {
+        id: `briefing-${expert.id}-m3`,
+        role: 'agent',
+        content: `Answer: ${firstTerm.meaning}\n\nThis matches the ${expert.name} ontology's current glossary definition. Ready for the next question or statement.`,
+        createdAt,
+      },
+    )
+  }
+
+  return {
+    summary: {
+      id: `briefing-${expert.id}`,
+      title: `Briefing · ${expert.name}`,
+      kind: 'briefing',
+      expertId: expert.id,
+      expertName: expert.name,
+      createdAt,
+    },
+    metrics: {
+      expertId: expert.id,
+      expertName: expert.name,
+      glossaryCount: expert.glossaryCount,
+      linksCount: expert.linksCount,
+      tokenUsage: 420,
+    },
+    messages,
+    briefing: null,
+  }
+}
+
 function createConceptIdFromTerm(term: string): string {
   const base = term
     .toLowerCase()
@@ -373,10 +428,10 @@ export const mockApi: ConsoleApi = {
     const expectation = typeof input?.expectation === 'string' ? input.expectation.trim() : ''
 
     if (!name) {
-      throw new ApiError('Domain name is required.', 400)
+      throw new ApiError('Ontology name is required.', 400)
     }
     if (!expectation) {
-      throw new ApiError('Expectation of this domain is required.', 400)
+      throw new ApiError('Expectation of this ontology is required.', 400)
     }
 
     return structuredClone(addNewExpert(name, expectation))
@@ -428,7 +483,7 @@ export const mockApi: ConsoleApi = {
     }
 
     if (!templateId && !requirement && !requestedExpertId) {
-      throw new ApiError('Provide an expectation or requirement, or select a domain.', 400)
+      throw new ApiError('Provide an expectation or requirement, or select an ontology.', 400)
     }
 
     let expert: ExpertDetail
@@ -469,8 +524,8 @@ export const mockApi: ConsoleApi = {
         createdAt,
       })
       const intro = routedAutomatically
-        ? `I've routed this task to the ${expert.name} domain. `
-        : `You're working with the ${expert.name} domain. `
+        ? `I've routed this task to the ${expert.name} ontology. `
+        : `You're working with the ${expert.name} ontology. `
       messages.push({
         id: `${taskId}-m2`,
         role: 'agent',
@@ -481,7 +536,7 @@ export const mockApi: ConsoleApi = {
       messages.push({
         id: `${taskId}-m1`,
         role: 'agent',
-        content: `You're working with the ${expert.name} domain. Share what you would like to explore or accomplish in this task.`,
+        content: `You're working with the ${expert.name} ontology. Share what you would like to explore or accomplish in this task.`,
         createdAt,
       })
     }
@@ -518,7 +573,7 @@ export const mockApi: ConsoleApi = {
       ? undefined
       : taskTemplateFixtures.find((item) => item.id === task.summary.expertId)
     if (!expert && !template) {
-      throw new ApiError(`Domain "${task.summary.expertId}" was not found.`, 404)
+      throw new ApiError(`Ontology "${task.summary.expertId}" was not found.`, 404)
     }
 
     const userMessage: ChatMessage = {
@@ -589,7 +644,7 @@ export const mockApi: ConsoleApi = {
         {
           id: `${taskId}-m1`,
           role: 'agent',
-          content: `Briefing started for the ${expert.name} domain. Share your first business statement in natural language — I'll interpret it, check it against the existing ontology for conflicts, and prepare any new glossary for extraction.`,
+          content: `Briefing started for the ${expert.name} ontology. Share your first business statement in natural language — I'll interpret it, check it against the existing ontology for conflicts, and prepare any new glossary for extraction.`,
           createdAt,
         },
       ],
@@ -603,6 +658,14 @@ export const mockApi: ConsoleApi = {
     const expert = findExpert(expertId)
     await replyDelay(200)
     return createBriefingForExpert(expert)
+  },
+
+  async getBriefingMockup(expertId: string): Promise<TaskDetail> {
+    const expert = findExpert(expertId)
+    await replyDelay(350)
+    const existing = briefingMockups.get(expertId)
+    if (existing) return structuredClone(existing)
+    return structuredClone(buildGenericBriefingMockup(expert))
   },
 
   async createSchemaInfering(expertId: string): Promise<TaskSummary> {
@@ -638,7 +701,7 @@ export const mockApi: ConsoleApi = {
         {
           id: `${taskId}-m1`,
           role: 'agent',
-          content: `Schema infering started for the ${expert.name} domain. Reference a published connector with @ to read its schema metadata — I'll infer candidate glossary terms and relationships for you to review and edit before conflicts are presented.`,
+          content: `Schema infering started for the ${expert.name} ontology. Reference a published connector with @ to read its schema metadata — I'll infer candidate glossary terms and relationships for you to review and edit before conflicts are presented.`,
           createdAt,
         },
       ],
@@ -654,7 +717,7 @@ export const mockApi: ConsoleApi = {
     connectorIds: string[],
   ): Promise<SchemaInferingConflict[]> {
     if (!Array.isArray(connectorIds) || connectorIds.length === 0) {
-      throw new ApiError('Select at least one connector to continue.', 400)
+      throw new ApiError('Select at least one OpenMetadata entry to continue.', 400)
     }
     const expert = findExpert(expertId)
     await replyDelay(450)
@@ -666,7 +729,7 @@ export const mockApi: ConsoleApi = {
     input: SchemaInferingInput,
   ): Promise<ExpertDetail> {
     if (!input?.connectorIds?.length) {
-      throw new ApiError('Select at least one connector to continue.', 400)
+      throw new ApiError('Select at least one OpenMetadata entry to continue.', 400)
     }
     const expert = findExpert(expertId)
     await replyDelay(550)
@@ -748,8 +811,8 @@ export const mockApi: ConsoleApi = {
     const updated: ConnectorMetadata = {
       ...existing,
       name: normalized.name,
-      type: normalized.type,
-      visibleLayer: normalized.visibleLayer,
+      domain: normalized.domain,
+      subDomain: normalized.subDomain,
       published: normalized.published,
       updatedAt: new Date().toISOString(),
     }

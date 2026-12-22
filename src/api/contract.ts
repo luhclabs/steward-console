@@ -28,6 +28,7 @@ export interface ConsoleApi {
   extractConcepts(taskId: string): Promise<ExtractConceptsResult>
   createBriefing(expertId: string): Promise<TaskSummary>
   getBriefingPreview(expertId: string): Promise<BriefingContent>
+  getBriefingMockup(expertId: string): Promise<TaskDetail>
   createSchemaInfering(expertId: string): Promise<TaskSummary>
   getSchemaInferingPreview(
     expertId: string,

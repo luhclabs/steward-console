@@ -8,8 +8,8 @@ const route = useRoute()
 
 const navItems = computed(() => [
   {
-    key: 'domains',
-    label: 'Domains',
+    key: 'ontologies',
+    label: 'Ontologies',
     to: '/domains/loan',
     icon: Users,
   },
@@ -21,14 +21,14 @@ const navItems = computed(() => [
   },
   {
     key: 'connectors',
-    label: 'Connectors',
+    label: 'OpenMetadata',
     to: '/connectors',
     icon: Plug,
   },
 ])
 
 const activeSection = computed(() => {
-  if (route.name === 'domain') return 'domains'
+  if (route.name === 'domain') return 'ontologies'
   if (route.name === 'task') return 'agents'
   return 'connectors'
 })

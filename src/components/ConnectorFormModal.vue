@@ -1,12 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Check, ChevronDown, Database, Layers, Loader2, X } from 'lucide-vue-next'
-import type {
-  ConnectorMetadata,
-  ConnectorMetadataInput,
-  ConnectorType,
-  ConnectorVisibleLayer,
-} from '@/types'
+import { Check, Loader2, X } from 'lucide-vue-next'
+import type { ConnectorMetadata, ConnectorMetadataInput } from '@/types'
 
 const props = defineProps<{
   connector: ConnectorMetadata | null
@@ -23,25 +18,27 @@ const isEdit = computed(() => props.connector !== null)
 
 const name = ref(props.connector?.name ?? '')
 const connectorId = ref(props.connector?.id ?? '')
-const type = ref<ConnectorType>(props.connector?.type ?? 'collibra')
-const visibleLayer = ref<ConnectorVisibleLayer>(props.connector?.visibleLayer ?? 'schema')
+const domain = ref(props.connector?.domain ?? '')
+const subDomain = ref(props.connector?.subDomain ?? '')
 const published = ref(props.connector?.published ?? false)
-const localErrors = ref<{ name?: string; id?: string }>({})
+const localErrors = ref<{ name?: string; id?: string; domain?: string; subDomain?: string }>({})
 const nameInput = ref<HTMLInputElement | null>(null)
-
-const typeOptions: Array<{ value: ConnectorType; label: string }> = [
-  { value: 'collibra', label: 'Collibra' },
-  { value: 'mariadb', label: 'MariaDB' },
-  { value: 'postgresql', label: 'PostgreSQL' },
-]
 
 const ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/
 
 function validate(): boolean {
-  const errors: { name?: string; id?: string } = {}
+  const errors: { name?: string; id?: string; domain?: string; subDomain?: string } = {}
 
   if (!name.value.trim()) {
     errors.name = 'Connector name is required.'
+  }
+
+  if (!domain.value.trim()) {
+    errors.domain = 'Domain is required.'
+  }
+
+  if (!subDomain.value.trim()) {
+    errors.subDomain = 'Sub-domain is required.'
   }
 
   if (!isEdit.value) {
@@ -69,8 +66,8 @@ function handleSubmit(): void {
   emit('submit', {
     id: connectorId.value.trim(),
     name: name.value.trim(),
-    type: type.value,
-    visibleLayer: visibleLayer.value,
+    domain: domain.value.trim(),
+    subDomain: subDomain.value.trim(),
     published: published.value,
   })
 }
@@ -105,9 +102,9 @@ onBeforeUnmount(() => {
       >
         <header class="modal__header">
           <div>
-            <p class="eyebrow">{{ isEdit ? 'Edit connector' : 'New connector' }}</p>
+            <p class="eyebrow">{{ isEdit ? 'Edit OpenMetadata entry' : 'New OpenMetadata entry' }}</p>
             <h2 id="connector-modal-title">
-              {{ isEdit ? 'Edit Connector' : 'Add Connector' }}
+              {{ isEdit ? 'Edit OpenMetadata Entry' : 'Add OpenMetadata Entry' }}
             </h2>
           </div>
           <button
@@ -171,63 +168,50 @@ onBeforeUnmount(() => {
 
           <div class="field-row">
             <div class="field">
-              <label for="connector-type" class="field__label">
-                Connector Type
+              <label for="connector-domain" class="field__label">
+                Domain
                 <span class="field__required" aria-hidden="true">*</span>
               </label>
-              <div class="select-wrap">
-                <select id="connector-type" v-model="type" class="field__input field__select">
-                  <option v-for="option in typeOptions" :key="option.value" :value="option.value">
-                    {{ option.label }}
-                  </option>
-                </select>
-                <ChevronDown :size="15" class="select-wrap__icon" />
-              </div>
+              <input
+                id="connector-domain"
+                v-model="domain"
+                class="field__input"
+                :class="{ 'has-error': localErrors.domain }"
+                type="text"
+                placeholder="e.g. Finance"
+                autocomplete="off"
+              />
+              <p v-if="localErrors.domain" class="field__error" role="alert">
+                {{ localErrors.domain }}
+              </p>
             </div>
 
             <div class="field">
-              <span class="field__label">Visible Layer</span>
-              <div class="segmented" role="radiogroup" aria-label="Visible layer">
-                <button
-                  type="button"
-                  role="radio"
-                  class="segmented__option"
-                  :class="{ 'is-active': visibleLayer === 'schema' }"
-                  :aria-checked="visibleLayer === 'schema'"
-                  @click="visibleLayer = 'schema'"
-                >
-                  <Layers :size="14" />
-                  Schema
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  class="segmented__option"
-                  :class="{ 'is-active': visibleLayer === 'data' }"
-                  :aria-checked="visibleLayer === 'data'"
-                  @click="visibleLayer = 'data'"
-                >
-                  <Database :size="14" />
-                  Data
-                </button>
-              </div>
+              <label for="connector-subdomain" class="field__label">
+                Sub-domain
+                <span class="field__required" aria-hidden="true">*</span>
+              </label>
+              <input
+                id="connector-subdomain"
+                v-model="subDomain"
+                class="field__input"
+                :class="{ 'has-error': localErrors.subDomain }"
+                type="text"
+                placeholder="e.g. Lending"
+                autocomplete="off"
+              />
+              <p v-if="localErrors.subDomain" class="field__error" role="alert">
+                {{ localErrors.subDomain }}
+              </p>
             </div>
           </div>
-
-          <p class="field__hint field__hint--layer">
-            {{
-              visibleLayer === 'schema'
-                ? 'Schema layer exposes metadata and structure only.'
-                : 'Data layer allows access to business data.'
-            }}
-          </p>
 
           <div class="publish-field">
             <div>
               <p class="field__label">Published</p>
               <p class="field__hint">
-                Published connectors are visible to users when referencing data channels in task
-                conversations.
+                Published OpenMetadata entries are visible to users when referencing data channels
+                in task conversations.
               </p>
             </div>
             <button
@@ -252,7 +236,7 @@ onBeforeUnmount(() => {
             <button type="submit" class="btn-primary modal__submit" :disabled="saving">
               <Loader2 v-if="saving" :size="15" class="spin" />
               <Check v-else :size="15" />
-              {{ saving ? 'Saving…' : isEdit ? 'Save Changes' : 'Add Connector' }}
+              {{ saving ? 'Saving…' : isEdit ? 'Save Changes' : 'Add Entry' }}
             </button>
           </footer>
         </form>

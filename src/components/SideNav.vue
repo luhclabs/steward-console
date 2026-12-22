@@ -5,13 +5,11 @@ import {
   Bot,
   ChevronDown,
   FileSearch,
-  FileText,
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Plug,
   Plus,
-  Sparkles,
   Users,
 } from 'lucide-vue-next'
 import ExpertFormModal from '@/components/ExpertFormModal.vue'
@@ -44,10 +42,8 @@ function readInitialCollapsed(): boolean {
 const collapsed = ref(readInitialCollapsed())
 const domainsCollapsed = ref(false)
 const casesCollapsed = ref(false)
-const briefingCollapsed = ref(false)
 
 const nl2sqlTasks = computed(() => store.tasks.filter((task) => task.kind !== 'briefing'))
-const briefingTasks = computed(() => store.tasks.filter((task) => task.kind === 'briefing'))
 
 function toggleDomainsSection(): void {
   domainsCollapsed.value = !domainsCollapsed.value
@@ -55,10 +51,6 @@ function toggleDomainsSection(): void {
 
 function toggleCasesSection(): void {
   casesCollapsed.value = !casesCollapsed.value
-}
-
-function toggleBriefingSection(): void {
-  briefingCollapsed.value = !briefingCollapsed.value
 }
 
 watch(collapsed, (value) => {
@@ -139,7 +131,7 @@ async function handleCreateDomain(input: CreateExpertInput): Promise<void> {
     showAddDomainModal.value = false
     await router.push({ name: 'domain', params: { domainId: created.id } })
   } catch (error) {
-    domainFormError.value = error instanceof Error ? error.message : 'Failed to create domain.'
+    domainFormError.value = error instanceof Error ? error.message : 'Failed to create ontology.'
   } finally {
     savingDomain.value = false
   }
@@ -170,7 +162,7 @@ async function handleCreateDomain(input: CreateExpertInput): Promise<void> {
           <div
             id="nav-domains-label"
             class="nav-section__header"
-            :title="collapsed ? 'Domains' : undefined"
+            :title="collapsed ? 'Ontologies' : undefined"
           >
             <button
               type="button"
@@ -180,7 +172,7 @@ async function handleCreateDomain(input: CreateExpertInput): Promise<void> {
               @click="toggleDomainsSection"
             >
               <Users :size="15" class="nav-section__icon" />
-              <span class="nav-section__label">Domains</span>
+              <span class="nav-section__label">Ontologies</span>
               <ChevronDown
                 :size="13"
                 class="nav-section__chevron"
@@ -194,8 +186,8 @@ async function handleCreateDomain(input: CreateExpertInput): Promise<void> {
                 v-if="!collapsed"
                 type="button"
                 class="nav-section__add"
-                aria-label="Add domain"
-                title="Add domain"
+                aria-label="Add ontology"
+                title="Add ontology"
                 @click="openAddDomainModal"
               >
                 <Plus :size="14" :stroke-width="2.4" />
@@ -206,7 +198,7 @@ async function handleCreateDomain(input: CreateExpertInput): Promise<void> {
             v-show="!domainsCollapsed"
             id="nav-domains-list"
             class="nav-list"
-            aria-label="Domains"
+            aria-label="Ontologies"
           >
             <template v-if="loading">
               <span class="nav-skeleton skeleton"></span>
@@ -228,7 +220,7 @@ async function handleCreateDomain(input: CreateExpertInput): Promise<void> {
                 </span>
                 <span class="nav-item__label">{{ domain.name }}</span>
               </RouterLink>
-              <p v-if="store.experts.length === 0" class="nav-empty">No domains available</p>
+              <p v-if="store.experts.length === 0" class="nav-empty">No ontologies available</p>
             </template>
           </nav>
         </section>
@@ -309,81 +301,22 @@ async function handleCreateDomain(input: CreateExpertInput): Promise<void> {
           </nav>
         </section>
 
-        <section class="nav-section" aria-labelledby="nav-briefing-label">
-          <div
-            id="nav-briefing-label"
-            class="nav-section__header nav-section__header--agent"
-            :title="collapsed ? 'Ontology Briefing' : undefined"
-          >
-            <button
-              type="button"
-              class="nav-section__toggle"
-              :aria-expanded="!briefingCollapsed"
-              aria-controls="nav-briefing-list"
-              @click="toggleBriefingSection"
-            >
-              <span class="agent-icon agent-icon--briefing" aria-hidden="true">
-                <Sparkles :size="15" />
-              </span>
-              <span class="nav-section__label">Ontology Briefing</span>
-              <ChevronDown
-                :size="13"
-                class="nav-section__chevron"
-                :class="{ 'is-collapsed': briefingCollapsed }"
-                aria-hidden="true"
-              />
-            </button>
-            <span class="nav-section__meta">
-              <span v-if="!loading" class="nav-section__count">{{ briefingTasks.length }}</span>
-            </span>
-          </div>
-          <nav
-            v-show="!briefingCollapsed"
-            id="nav-briefing-list"
-            class="nav-list nav-list--cases"
-            aria-label="Ontology Briefing tasks"
-          >
-            <template v-if="loading">
-              <span class="nav-skeleton skeleton"></span>
-            </template>
-            <template v-else>
-              <RouterLink
-                v-for="task in briefingTasks"
-                :key="task.id"
-                :to="`/tasks/${task.id}`"
-                class="nav-item nav-item--case is-briefing"
-                :class="{ 'is-active': isTaskActive(task.id) }"
-                :aria-current="isTaskActive(task.id) ? 'page' : undefined"
-                :aria-label="collapsed ? task.title : undefined"
-                :title="collapsed ? task.title : undefined"
-              >
-                <span class="nav-item__icon nav-item__icon--briefing" aria-hidden="true">
-                  <FileText :size="16" :stroke-width="2" />
-                </span>
-                <span class="nav-item__label">{{ task.title }}</span>
-              </RouterLink>
-              <p v-if="briefingTasks.length === 0" class="nav-empty">
-                No briefing tasks yet
-              </p>
-            </template>
-          </nav>
-        </section>
       </template>
 
       <template v-else>
-        <nav class="nav-list" aria-label="Connectors">
+        <nav class="nav-list" aria-label="OpenMetadata">
           <RouterLink
             to="/connectors"
             class="nav-item nav-item--connectors"
             :class="{ 'is-active': isConnectorsActive }"
             :aria-current="isConnectorsActive ? 'page' : undefined"
-            :aria-label="collapsed ? 'Connectors' : undefined"
-            :title="collapsed ? 'Connectors' : undefined"
+            :aria-label="collapsed ? 'OpenMetadata' : undefined"
+            :title="collapsed ? 'OpenMetadata' : undefined"
           >
             <span class="nav-item__icon nav-item__icon--connector" aria-hidden="true">
               <Plug :size="17" :stroke-width="2" />
             </span>
-            <span class="nav-item__label">Connectors</span>
+            <span class="nav-item__label">OpenMetadata</span>
           </RouterLink>
         </nav>
       </template>

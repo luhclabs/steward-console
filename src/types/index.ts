@@ -130,15 +130,11 @@ export interface SchemaInferingInput {
   resolutions: SchemaInferingResolution[]
 }
 
-export type ConnectorType = 'collibra' | 'mariadb' | 'postgresql'
-
-export type ConnectorVisibleLayer = 'schema' | 'data'
-
 export interface ConnectorMetadata {
   id: string
   name: string
-  type: ConnectorType
-  visibleLayer: ConnectorVisibleLayer
+  domain: string
+  subDomain: string
   published: boolean
   updatedAt: string
 }
@@ -146,8 +142,8 @@ export interface ConnectorMetadata {
 export interface ConnectorMetadataInput {
   id: string
   name: string
-  type: ConnectorType
-  visibleLayer: ConnectorVisibleLayer
+  domain: string
+  subDomain: string
   published: boolean
 }
 
