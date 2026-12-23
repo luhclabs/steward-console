@@ -178,6 +178,14 @@ export function buildRichMockSandboxTrace(opts: BuildMockTraceOptions): SandboxT
   if (!input.overrideSqlForValidation) {
     const seedMatch = findMatchingSeedTemplate(ws.id, input.question)
     if (seedMatch) {
+      if (
+        previousTracesInSession.length > 0 &&
+        seedMatch.workflow &&
+        !seedMatch.workflow.queryAnalysis.followUpContext
+      ) {
+        const prev = previousTracesInSession[previousTracesInSession.length - 1]
+        seedMatch.workflow.queryAnalysis.followUpContext = `Continuing session context from Turn ${previousTracesInSession.length} ("${prev.question.slice(0, 64)}")`
+      }
       return sandboxTraceSchema.parse({
         ...seedMatch,
         id: nextId('sbx'),

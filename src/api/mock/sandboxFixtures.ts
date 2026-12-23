@@ -1900,3 +1900,73 @@ export function ensureWorkflowTrace(trace: SandboxTrace): SandboxWorkflowTrace {
     totalDurationMs: trace.agentTrace?.durationMs ?? 880,
   }
 }
+
+export function getFollowUpSuggestions(
+  workspaceId: string,
+  latestTrace: SandboxTrace | null,
+  askedQuestions: string[] = [],
+): string[] {
+  if (!latestTrace) return []
+  const wf = ensureWorkflowTrace(latestTrace)
+  const asked = new Set(askedQuestions.map((q) => q.trim().toLowerCase()))
+  const qLower = latestTrace.question.toLowerCase()
+  const candidates: string[] = []
+
+  if (wf.securityGuardrail.verdict === 'blocked') {
+    if (workspaceId === 'ws_aml') {
+      candidates.push(
+        'Summarize SAR filing counts by activity code and status using anonymized customer counts only',
+        'Show total suspicious transaction volume USD and alert count for high-risk customers',
+      )
+    } else if (workspaceId === 'ws_lending') {
+      candidates.push(
+        'Show total principal of delinquent loans grouped by customer',
+        'Compare scheduled vs paid amounts for overdue installments on active SME loans',
+      )
+    } else {
+      candidates.push(
+        'Show aggregated counts grouped by status without exposing PII columns',
+        'Show total principal of delinquent loans grouped by customer',
+      )
+    }
+  } else if (workspaceId === 'ws_aml') {
+    if (/high-risk|suspicious|volume/i.test(qLower)) {
+      candidates.push(
+        'Narrow down to SWIFT wire transfers over $10,000 into FATF high-risk jurisdictions',
+        'Find shared devices used by 3 or more customers linked to open AML alerts and total wire volume',
+      )
+    } else if (/swift|fatf|wire/i.test(qLower)) {
+      candidates.push(
+        'List corporate customers whose beneficial owners with >=25% equity match OFAC SDN or EU Sanctions watchlists',
+        'Summarize SAR filing counts by activity code and status using anonymized customer counts only',
+      )
+    } else {
+      candidates.push(
+        'Narrow down to SWIFT wire transfers over $10,000 into FATF high-risk jurisdictions',
+        'List corporate customers whose beneficial owners with >=25% equity match OFAC SDN or EU Sanctions watchlists',
+        'Summarize SAR filing counts by activity code and status using anonymized customer counts only',
+      )
+    }
+  } else if (workspaceId === 'ws_lending') {
+    if (/delinquent|principal/i.test(qLower)) {
+      candidates.push(
+        'Compare scheduled vs paid amounts for overdue installments on active SME loans',
+        'List all active loans with borrower full name, segment, and principal amount over $50,000',
+      )
+    } else {
+      candidates.push(
+        'Show total principal of delinquent loans grouped by customer',
+        'Compare scheduled vs paid amounts for overdue installments on active SME loans',
+        'Filter to SME customers with overdue days greater than 60',
+      )
+    }
+  } else {
+    candidates.push(
+      'Compare overdue installments and active balance grouped by customer segment with retry check',
+      'Filter the previous result to the top 10 highest-value records',
+      'Break down these totals by status and segment',
+    )
+  }
+
+  return candidates.filter((q) => !asked.has(q.trim().toLowerCase())).slice(0, 3)
+}

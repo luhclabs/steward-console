@@ -173,4 +173,73 @@ describe('CopilotPanel Multiple-Choice Question Card', () => {
     const sent = wrapper.emitted('sendTurn')?.[0]?.[0] as { message?: string }
     expect(sent.message).toContain('Link')
   })
+
+  it('opens the @ mention popover with EKB option, attaches @EKB chip, emits sources: [ekb], and renders @EKB badge on user messages', async () => {
+    const wrapper = mount(CopilotPanel, {
+      props: {
+        loading: false,
+        selectedTableCount: 4,
+        session: {
+          workspaceId: 'ws_aml',
+          clusters: [],
+          updatedAt: '2026-12-23T00:00:00Z',
+          messages: [
+            {
+              id: 'm_ekb_user',
+              role: 'user',
+              content: 'Model FinCEN near-CTR structuring thresholds',
+              createdAt: '2026-12-23T00:00:00Z',
+              questions: [],
+              proposalBatchId: null,
+              toolEvents: [],
+              sources: ['ekb'],
+            },
+          ],
+        },
+      },
+    })
+
+    // Existing user message with EKB source renders @EKB badge
+    expect(wrapper.find('.msg-source-badge').text()).toContain('@EKB')
+
+    const input = wrapper.find('.copilot-composer input')
+    expect(wrapper.find('.mention-popover').exists()).toBe(false)
+
+    // Typing "@" opens the EKB mention popover
+    await input.setValue('@')
+    await input.trigger('input')
+    expect(wrapper.find('.mention-popover').exists()).toBe(true)
+    expect(wrapper.find('.mention-option').text()).toContain('EKB')
+    expect(wrapper.find('.mention-option').text()).toContain('Enterprise Knowledge Base')
+
+    // Filtering with "@ek" keeps EKB visible; non-matching query shows empty state
+    await input.setValue('@zzz')
+    await input.trigger('input')
+    expect(wrapper.find('.mention-popover__empty').exists()).toBe(true)
+
+    await input.setValue('@ek')
+    await input.trigger('input')
+    expect(wrapper.find('.mention-option').exists()).toBe(true)
+
+    // Pressing Enter selects EKB, closes popover, strips @ek, and attaches @EKB chip
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.find('.mention-popover').exists()).toBe(false)
+    expect(wrapper.find('.source-chip--ekb').exists()).toBe(true)
+    expect((input.element as HTMLInputElement).value).toBe('')
+
+    // Enter modeling instruction and submit
+    await input.setValue('Search structuring thresholds and propose filters')
+    await wrapper.find('.copilot-composer').trigger('submit')
+
+    const emitted = wrapper.emitted('sendTurn')?.[0]?.[0] as {
+      message?: string
+      sources?: string[]
+    }
+    expect(emitted).toEqual({
+      message: 'Search structuring thresholds and propose filters',
+      sources: ['ekb'],
+    })
+    // Chip resets after sending
+    expect(wrapper.find('.source-chip--ekb').exists()).toBe(false)
+  })
 })

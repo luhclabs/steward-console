@@ -2,41 +2,36 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   AlertCircle,
-  AlertTriangle,
+  Bot,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Code2,
   Copy,
-  Database,
-  GitBranch,
+  CornerDownRight,
   Layers,
   Loader2,
   MessageSquare,
   MessageSquarePlus,
-  Play,
   Plus,
-  RefreshCw,
   RotateCcw,
-  ShieldAlert,
-  ShieldCheck,
+  Send,
   Sparkles,
   Square,
-  Table2,
   Trash2,
+  User,
 } from 'lucide-vue-next'
 import { studioApi } from '@/api/studioApi'
 import {
   ensureWorkflowTrace,
   getDemoPresetsForWorkspace,
+  getFollowUpSuggestions,
   type DemoPromptPreset,
 } from '@/api/mock/sandboxFixtures'
 import { streamTraceWorkflowEvents } from '@/api/mock/sandboxEngine'
 import NewSessionModal, {
   type NewSessionSelection,
 } from '@/components/sandbox/NewSessionModal.vue'
-import WorkflowPipelineStepper from '@/components/sandbox/WorkflowPipelineStepper.vue'
+import TurnWorkflowDetail from '@/components/sandbox/TurnWorkflowDetail.vue'
 import { useOntologyStore } from '@/stores/ontology'
 import type {
   RecalledElement,
@@ -51,8 +46,6 @@ import type {
   SandboxStreamEvent,
   SandboxTrace,
   SandboxWorkflowStage,
-  SandboxWorkflowStageId,
-  SandboxWorkflowTrace,
   SqlValidationResult,
 } from '@shared'
 
@@ -73,6 +66,34 @@ interface LiveExecutionState {
   validation: SqlValidationResult | null
   dryRun: SandboxDryRun | null
   isReplay: boolean
+}
+
+interface ConversationTurnItem {
+  key: string
+  turnNumber: number
+  question: string
+  mode: SandboxMode
+  retrievalSource: string
+  createdAt: string | null
+  isLive: boolean
+  isReplay: boolean
+  isLatest: boolean
+  trace: SandboxTrace | null
+  stages: SandboxWorkflowStage[]
+  logs: SandboxProcessLogEntry[]
+  queryAnalysis: SandboxQueryAnalysis | null
+  recalled: RecalledElement[]
+  bindings: ResolvedBindingSummary | null
+  iterations: SandboxLoopIteration[]
+  maxIterations: number
+  sqlDialect: string
+  currentSql: string
+  guardrail: SandboxSecurityGuardrail | null
+  validation: SqlValidationResult | null
+  dryRun: SandboxDryRun | null
+  totalDurationMs: number
+  assistantSummary: string
+  statusBadge: { label: string; cls: string }
 }
 
 function createInitialStages(): SandboxWorkflowStage[] {
@@ -96,40 +117,23 @@ const running = ref(false)
 const error = ref<string | null>(null)
 const sessions = ref<SandboxSession[]>([])
 const activeSessionId = ref<string | null>(null)
-const activeTraceId = ref<string | null>(null)
-const activeStageId = ref<SandboxWorkflowStageId | null>(null)
-const selectedAttempt = ref<number>(1)
-const copiedSql = ref(false)
-const showExplain = ref(false)
+const focusedTurnKey = ref<string | null>(null)
 const showNewSessionModal = ref(false)
 const creatingSession = ref(false)
 const liveState = ref<LiveExecutionState | null>(null)
 const composerInputRef = ref<HTMLInputElement | null>(null)
+const threadRef = ref<HTMLElement | null>(null)
+const expandedWorkflowTurns = ref<Record<string, boolean>>({})
+const showDemoScenariosInChat = ref(false)
+const copiedTurnKey = ref<string | null>(null)
 
-function createCollapsedStages(): Record<SandboxWorkflowStageId, boolean> {
-  return {
-    queries: false,
-    semantic_fetch: false,
-    loop: false,
-    generate_sql: false,
-    security_guardrail: false,
-    sql_validation: false,
-    dry_run: false,
-  }
-}
+let activeAbort: AbortController | null = null
 
-const expandedStages = ref<Record<SandboxWorkflowStageId, boolean>>(createCollapsedStages())
+const demoPresets = computed(() => getDemoPresetsForWorkspace(selectedWorkspaceId.value))
 
-function toggleStage(stageId: SandboxWorkflowStageId): void {
-  expandedStages.value = {
-    ...expandedStages.value,
-    [stageId]: !expandedStages.value[stageId],
-  }
-}
-
-function collapseAllStages(): void {
-  expandedStages.value = createCollapsedStages()
-}
+const activeSession = computed(
+  () => sessions.value.find((s) => s.id === activeSessionId.value) ?? null,
+)
 
 function workspaceNameById(wsId: string): string {
   return ontologyStore.workspaces.find((w) => w.id === wsId)?.name ?? wsId
@@ -145,117 +149,276 @@ function sessionVersionLabel(session: SandboxSession): string {
   return 'Draft'
 }
 
-let activeAbort: AbortController | null = null
+function formatDuration(ms: number): string {
+  if (!ms) return '—'
+  return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms}ms`
+}
 
-const demoPresets = computed(() => getDemoPresetsForWorkspace(selectedWorkspaceId.value))
+function formatTurnTime(iso: string | null): string {
+  if (!iso) return 'Just now'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
 
-const activeSession = computed(
-  () => sessions.value.find((s) => s.id === activeSessionId.value) ?? null,
-)
+function traceStatusBadge(
+  guardrail: SandboxSecurityGuardrail | null,
+  validation: SqlValidationResult | null,
+  iterations: SandboxLoopIteration[],
+  isLive: boolean,
+  isReplay: boolean,
+): { label: string; cls: string } {
+  if (isLive) {
+    return { label: isReplay ? 'Replaying…' : 'Running…', cls: 'status-pill--live' }
+  }
+  if (guardrail?.verdict === 'blocked') {
+    return { label: 'Blocked', cls: 'status-pill--err' }
+  }
+  if (guardrail?.verdict === 'masked' && validation?.valid) {
+    return { label: 'PII Masked', cls: 'status-pill--warn' }
+  }
+  if (iterations.length > 1 && validation?.valid) {
+    return { label: 'Auto-Repaired', cls: 'status-pill--warn' }
+  }
+  if (validation?.valid) {
+    return { label: 'Verified', cls: 'status-pill--ok' }
+  }
+  return { label: 'Issues', cls: 'status-pill--err' }
+}
 
-const activeTrace = computed<SandboxTrace | null>(() => {
+function buildAssistantSummary(
+  trace: SandboxTrace | null,
+  stages: SandboxWorkflowStage[],
+  guardrail: SandboxSecurityGuardrail | null,
+  validation: SqlValidationResult | null,
+  dryRun: SandboxDryRun | null,
+  iterations: SandboxLoopIteration[],
+  isLive: boolean,
+): string {
+  if (isLive) {
+    const active = stages.find((s) => s.status === 'running' || s.status === 'retrying')
+    if (active) {
+      return `${active.label}: ${active.summary || 'Processing…'}`
+    }
+    return 'Running 7-stage NL2SQL verification workflow…'
+  }
+  if (guardrail?.verdict === 'blocked') {
+    return (
+      guardrail.blockedReason ||
+      trace?.agentTrace?.assistantSummary ||
+      'Security Guardrail halted execution to protect data governance policies.'
+    )
+  }
+  if (dryRun?.status === 'executed') {
+    const base =
+      trace?.agentTrace?.assistantSummary ||
+      (iterations.length > 1
+        ? `Auto-repaired SQL across ${iterations.length} loop iterations and completed read-only verification.`
+        : 'Synthesized, policy-verified, and dry-ran the query cleanly.')
+    const rowPart = `${dryRun.returnedRows} preview ${dryRun.returnedRows === 1 ? 'row' : 'rows'} in ${dryRun.executionTimeMs}ms`
+    return base.endsWith('.') ? `${base} Returned ${rowPart}.` : `${base} — returned ${rowPart}.`
+  }
+  if (validation && !validation.valid) {
+    return (
+      trace?.agentTrace?.assistantSummary ||
+      `SQL Validation reported ${validation.diagnostics.length} diagnostic(s). Inspect the pipeline below for details.`
+    )
+  }
+  return trace?.agentTrace?.assistantSummary || 'Completed NL2SQL workflow verification.'
+}
+
+function buildTurnFromLive(
+  live: LiveExecutionState,
+  turnNumber: number,
+  isLatest: boolean,
+  sourceTrace: SandboxTrace | null,
+): ConversationTurnItem {
+  const totalDurationMs = live.stages.reduce((sum, s) => sum + s.durationMs, 0)
+  return {
+    key: live.isReplay ? live.traceId : 'live-new',
+    turnNumber,
+    question: live.question,
+    mode: live.mode,
+    retrievalSource: live.retrievalSource,
+    createdAt: sourceTrace?.createdAt ?? null,
+    isLive: true,
+    isReplay: live.isReplay,
+    isLatest,
+    trace: sourceTrace,
+    stages: live.stages,
+    logs: live.logs,
+    queryAnalysis: live.queryAnalysis,
+    recalled: live.recalled,
+    bindings: live.bindings,
+    iterations: live.loopIterations,
+    maxIterations: 3,
+    sqlDialect: live.sqlDialect,
+    currentSql: live.currentSql,
+    guardrail: live.guardrail,
+    validation: live.validation,
+    dryRun: live.dryRun,
+    totalDurationMs,
+    assistantSummary: buildAssistantSummary(
+      sourceTrace,
+      live.stages,
+      live.guardrail,
+      live.validation,
+      live.dryRun,
+      live.loopIterations,
+      true,
+    ),
+    statusBadge: traceStatusBadge(
+      live.guardrail,
+      live.validation,
+      live.loopIterations,
+      true,
+      live.isReplay,
+    ),
+  }
+}
+
+const conversationTurns = computed<ConversationTurnItem[]>(() => {
+  const sess = activeSession.value
+  const traces = sess?.traces ?? []
+  const live = liveState.value
+  const hasAppendedLive = Boolean(live && !live.isReplay)
+  const totalCount = traces.length + (hasAppendedLive ? 1 : 0)
+
+  const items: ConversationTurnItem[] = traces.map((trace, idx) => {
+    const turnNumber = idx + 1
+    const isLatest = turnNumber === totalCount
+    if (live && live.isReplay && live.traceId === trace.id) {
+      return buildTurnFromLive(live, turnNumber, isLatest, trace)
+    }
+    const wf = ensureWorkflowTrace(trace)
+    return {
+      key: trace.id,
+      turnNumber,
+      question: trace.question,
+      mode: trace.mode,
+      retrievalSource: trace.retrievalSource,
+      createdAt: trace.createdAt,
+      isLive: false,
+      isReplay: false,
+      isLatest,
+      trace,
+      stages: wf.stages,
+      logs: wf.processLogs,
+      queryAnalysis: wf.queryAnalysis,
+      recalled: trace.stage1Recalled,
+      bindings: trace.stage2Bindings,
+      iterations: wf.loopIterations,
+      maxIterations: wf.maxIterations,
+      sqlDialect: wf.sqlDialect,
+      currentSql: trace.stage3Sql,
+      guardrail: wf.securityGuardrail,
+      validation: trace.stage4Validation,
+      dryRun: wf.dryRun,
+      totalDurationMs: wf.totalDurationMs,
+      assistantSummary: buildAssistantSummary(
+        trace,
+        wf.stages,
+        wf.securityGuardrail,
+        trace.stage4Validation,
+        wf.dryRun,
+        wf.loopIterations,
+        false,
+      ),
+      statusBadge: traceStatusBadge(
+        wf.securityGuardrail,
+        trace.stage4Validation,
+        wf.loopIterations,
+        false,
+        false,
+      ),
+    }
+  })
+
+  if (live && !live.isReplay) {
+    items.push(buildTurnFromLive(live, traces.length + 1, true, null))
+  }
+
+  return items
+})
+
+const latestCompletedTrace = computed<SandboxTrace | null>(() => {
   const sess = activeSession.value
   if (!sess || sess.traces.length === 0) return null
-  if (activeTraceId.value) {
-    const found = sess.traces.find((t) => t.id === activeTraceId.value)
-    if (found) return found
-  }
   return sess.traces[sess.traces.length - 1]
 })
 
-const resolvedWorkflow = computed<SandboxWorkflowTrace | null>(() => {
-  if (!activeTrace.value) return null
-  return ensureWorkflowTrace(activeTrace.value)
+const followUpSuggestions = computed<string[]>(() => {
+  const sess = activeSession.value
+  if (!sess || running.value || sess.traces.length === 0) return []
+  return getFollowUpSuggestions(
+    sess.workspaceId,
+    latestCompletedTrace.value,
+    sess.traces.map((t) => t.question),
+  )
 })
-
-// Unified view state: renders live streaming execution while running/replaying, or the selected completed trace
-const displayStages = computed<SandboxWorkflowStage[]>(() => {
-  if (liveState.value) return liveState.value.stages
-  return resolvedWorkflow.value?.stages ?? createInitialStages()
-})
-
-const displayLogs = computed<SandboxProcessLogEntry[]>(() => {
-  if (liveState.value) return liveState.value.logs
-  return resolvedWorkflow.value?.processLogs ?? []
-})
-
-const displayQuestion = computed(() => {
-  if (liveState.value) return liveState.value.question
-  return activeTrace.value?.question ?? ''
-})
-
-const displayRetrievalSource = computed(() => {
-  if (liveState.value) return liveState.value.retrievalSource
-  return activeTrace.value?.retrievalSource ?? ''
-})
-
-const displayMode = computed<SandboxMode>(() => {
-  if (liveState.value) return liveState.value.mode
-  return activeTrace.value?.mode ?? mode.value
-})
-
-const displayQueryAnalysis = computed(() => {
-  if (liveState.value) return liveState.value.queryAnalysis
-  return resolvedWorkflow.value?.queryAnalysis ?? null
-})
-
-const displayRecalled = computed(() => {
-  if (liveState.value) return liveState.value.recalled
-  return activeTrace.value?.stage1Recalled ?? []
-})
-
-const displayBindings = computed(() => {
-  if (liveState.value) return liveState.value.bindings
-  return activeTrace.value?.stage2Bindings ?? null
-})
-
-const displayIterations = computed(() => {
-  if (liveState.value) return liveState.value.loopIterations
-  return resolvedWorkflow.value?.loopIterations ?? []
-})
-
-const displayMaxIterations = computed(() => resolvedWorkflow.value?.maxIterations ?? 3)
-
-const displaySqlDialect = computed(() => {
-  if (liveState.value) return liveState.value.sqlDialect
-  return resolvedWorkflow.value?.sqlDialect ?? 'PostgreSQL'
-})
-
-const displaySql = computed(() => {
-  if (liveState.value) return liveState.value.currentSql
-  const iters = displayIterations.value
-  const matched = iters.find((i) => i.iteration === selectedAttempt.value)
-  if (matched) return matched.candidateSql
-  return activeTrace.value?.stage3Sql ?? ''
-})
-
-const displayGuardrail = computed(() => {
-  if (liveState.value) return liveState.value.guardrail
-  return resolvedWorkflow.value?.securityGuardrail ?? null
-})
-
-const displayValidation = computed(() => {
-  if (liveState.value) return liveState.value.validation
-  return activeTrace.value?.stage4Validation ?? null
-})
-
-const displayDryRun = computed(() => {
-  if (liveState.value) return liveState.value.dryRun
-  return resolvedWorkflow.value?.dryRun ?? null
-})
-
-const displayTotalDuration = computed(() => {
-  if (liveState.value) {
-    return liveState.value.stages.reduce((sum, s) => sum + s.durationMs, 0)
-  }
-  return resolvedWorkflow.value?.totalDurationMs ?? 0
-})
-
-const showWorkflowView = computed(() => Boolean(liveState.value || activeTrace.value))
 
 const isMissingPublishedReleaseError = computed(() =>
   Boolean(error.value && /No SYNCED OpenMetadata release exists/i.test(error.value)),
 )
+
+const composerPlaceholder = computed(() => {
+  const count = activeSession.value?.traces.length ?? 0
+  if (count === 0) {
+    return 'Ask a natural-language business question to start this conversation…'
+  }
+  return `Ask a follow-up question to refine Turn ${count}, filter results, or explore further…`
+})
+
+function isTurnWorkflowExpanded(turn: ConversationTurnItem): boolean {
+  if (turn.isLive) return true
+  const explicit = expandedWorkflowTurns.value[turn.key]
+  if (explicit !== undefined) return explicit
+  return turn.isLatest
+}
+
+function toggleTurnWorkflow(turn: ConversationTurnItem): void {
+  const current = isTurnWorkflowExpanded(turn)
+  expandedWorkflowTurns.value = {
+    ...expandedWorkflowTurns.value,
+    [turn.key]: !current,
+  }
+}
+
+async function scrollThreadToBottom(smooth = true): Promise<void> {
+  await nextTick()
+  const el = threadRef.value
+  if (!el) return
+  if (typeof el.scrollTo === 'function') {
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+  } else {
+    el.scrollTop = el.scrollHeight
+  }
+}
+
+function jumpToTurn(trace: SandboxTrace): void {
+  focusedTurnKey.value = trace.id
+  expandedWorkflowTurns.value = {
+    ...expandedWorkflowTurns.value,
+    [trace.id]: true,
+  }
+  void nextTick(() => {
+    const el = document.getElementById(`conv-turn-${trace.id}`)
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
+}
+
+async function copyTurnSql(turn: ConversationTurnItem): Promise<void> {
+  if (!turn.currentSql) return
+  try {
+    await navigator.clipboard.writeText(turn.currentSql)
+    copiedTurnKey.value = turn.key
+    setTimeout(() => {
+      if (copiedTurnKey.value === turn.key) copiedTurnKey.value = null
+    }, 1600)
+  } catch {
+    // ignore clipboard restrictions in headless tests
+  }
+}
 
 function cancelActiveRun(): void {
   if (activeAbort) {
@@ -272,24 +435,14 @@ function selectSession(session: SandboxSession): void {
   selectedWorkspaceId.value = session.workspaceId
   mode.value = session.mode
   error.value = null
-  collapseAllStages()
+  expandedWorkflowTurns.value = {}
+  showDemoScenariosInChat.value = false
   if (session.traces.length > 0) {
-    const latest = session.traces[session.traces.length - 1]
-    activeTraceId.value = latest.id
-    const wf = ensureWorkflowTrace(latest)
-    selectedAttempt.value = Math.max(1, wf.loopIterations.length)
+    focusedTurnKey.value = session.traces[session.traces.length - 1].id
+    void scrollThreadToBottom(false)
   } else {
-    activeTraceId.value = null
-    selectedAttempt.value = 1
+    focusedTurnKey.value = null
   }
-}
-
-function selectTurn(trace: SandboxTrace): void {
-  if (running.value) cancelActiveRun()
-  activeTraceId.value = trace.id
-  collapseAllStages()
-  const wf = ensureWorkflowTrace(trace)
-  selectedAttempt.value = Math.max(1, wf.loopIterations.length)
 }
 
 async function loadSessions(preserveSessionId?: string | null): Promise<void> {
@@ -297,7 +450,7 @@ async function loadSessions(preserveSessionId?: string | null): Promise<void> {
   if (wsIds.length === 0) {
     sessions.value = []
     activeSessionId.value = null
-    activeTraceId.value = null
+    focusedTurnKey.value = null
     return
   }
   try {
@@ -314,11 +467,9 @@ async function loadSessions(preserveSessionId?: string | null): Promise<void> {
       selectedWorkspaceId.value = target.workspaceId
       mode.value = target.mode
       if (target.traces.length > 0) {
-        const latest = target.traces[target.traces.length - 1]
-        activeTraceId.value = latest.id
-        selectedAttempt.value = Math.max(1, ensureWorkflowTrace(latest).loopIterations.length)
+        focusedTurnKey.value = target.traces[target.traces.length - 1].id
       } else {
-        activeTraceId.value = null
+        focusedTurnKey.value = null
       }
     } else if (merged.length > 0) {
       const preferred =
@@ -328,12 +479,12 @@ async function loadSessions(preserveSessionId?: string | null): Promise<void> {
       selectSession(preferred)
     } else {
       activeSessionId.value = null
-      activeTraceId.value = null
+      focusedTurnKey.value = null
     }
   } catch {
     sessions.value = []
     activeSessionId.value = null
-    activeTraceId.value = null
+    focusedTurnKey.value = null
   }
 }
 
@@ -363,9 +514,10 @@ async function handleCreateNewSession(selection: NewSessionSelection): Promise<v
     activeSessionId.value = created.id
     selectedWorkspaceId.value = created.workspaceId
     mode.value = created.mode
-    activeTraceId.value = null
+    focusedTurnKey.value = null
+    expandedWorkflowTurns.value = {}
+    showDemoScenariosInChat.value = false
     question.value = ''
-    selectedAttempt.value = 1
     await nextTick()
     composerInputRef.value?.focus()
   } catch (err) {
@@ -385,7 +537,7 @@ async function deleteSession(session: SandboxSession): Promise<void> {
         selectSession(sessions.value[0])
       } else {
         activeSessionId.value = null
-        activeTraceId.value = null
+        focusedTurnKey.value = null
       }
     }
   } catch (err) {
@@ -399,16 +551,13 @@ function handleStreamEvent(ev: SandboxStreamEvent): void {
 
   switch (ev.type) {
     case 'run_started':
-      live.traceId = ev.traceId
+      live.traceId = live.isReplay ? live.traceId : ev.traceId
       live.retrievalSource = ev.retrievalSource
       break
     case 'stage_update': {
       const idx = live.stages.findIndex((s) => s.id === ev.stage.id)
       if (idx >= 0) {
         live.stages.splice(idx, 1, { ...ev.stage })
-      }
-      if (ev.stage.status === 'running' || ev.stage.status === 'retrying') {
-        activeStageId.value = ev.stage.id
       }
       break
     }
@@ -428,13 +577,11 @@ function handleStreamEvent(ev: SandboxStreamEvent): void {
       const idx = live.loopIterations.findIndex((i) => i.iteration === ev.iteration.iteration)
       if (idx >= 0) live.loopIterations.splice(idx, 1, ev.iteration)
       else live.loopIterations.push(ev.iteration)
-      selectedAttempt.value = ev.iteration.iteration
       break
     }
     case 'sql_generated':
       live.currentSql = ev.sql
       live.sqlDialect = ev.dialect
-      selectedAttempt.value = ev.attempt
       break
     case 'guardrail_evaluated':
       live.guardrail = ev.guardrail
@@ -458,10 +605,9 @@ async function runQuery(overrideQuestion?: string, overrideMode?: SandboxMode): 
   if (!selectedWorkspaceId.value || !promptText || running.value) return
 
   if (overrideMode) mode.value = overrideMode
-  if (overrideQuestion !== undefined) question.value = overrideQuestion
-
+  question.value = ''
   error.value = null
-  collapseAllStages()
+  showDemoScenariosInChat.value = false
 
   // Ensure there is an active session before running
   if (!activeSessionId.value) {
@@ -473,12 +619,22 @@ async function runQuery(overrideQuestion?: string, overrideMode?: SandboxMode): 
     activeSessionId.value = created.id
   }
 
+  // Collapse older turns' pipelines so the new streaming turn is the clear focal point
+  if (activeSession.value) {
+    const nextExpanded: Record<string, boolean> = {}
+    for (const tr of activeSession.value.traces) {
+      nextExpanded[tr.id] = false
+    }
+    expandedWorkflowTurns.value = nextExpanded
+  }
+
   const targetWorkspaceId = activeSession.value?.workspaceId || selectedWorkspaceId.value
   const targetSessionId = activeSessionId.value!
   const targetVersionId = activeSession.value?.versionId ?? null
   const ctrl = new AbortController()
   activeAbort = ctrl
   running.value = true
+  focusedTurnKey.value = 'live-new'
 
   liveState.value = {
     traceId: 'pending',
@@ -502,6 +658,8 @@ async function runQuery(overrideQuestion?: string, overrideMode?: SandboxMode): 
     isReplay: false,
   }
 
+  void scrollThreadToBottom(true)
+
   try {
     const completed = await studioApi.streamSandboxQuery(
       {
@@ -516,15 +674,18 @@ async function runQuery(overrideQuestion?: string, overrideMode?: SandboxMode): 
     )
 
     if (completed) {
-      question.value = ''
       await loadSessions(targetSessionId)
-      activeTraceId.value = completed.id
-      const wf = ensureWorkflowTrace(completed)
-      selectedAttempt.value = Math.max(1, wf.loopIterations.length)
+      focusedTurnKey.value = completed.id
+      expandedWorkflowTurns.value = {
+        ...expandedWorkflowTurns.value,
+        [completed.id]: true,
+      }
+      void scrollThreadToBottom(true)
     }
   } catch (err) {
     if ((err as Error)?.name !== 'AbortError') {
       error.value = err instanceof Error ? err.message : 'Failed to run NL2SQL verification.'
+      question.value = promptText
     }
   } finally {
     if (activeAbort === ctrl) activeAbort = null
@@ -533,11 +694,16 @@ async function runQuery(overrideQuestion?: string, overrideMode?: SandboxMode): 
   }
 }
 
-async function replayActiveTrace(): Promise<void> {
-  const trace = activeTrace.value
-  if (!trace || running.value) return
+async function replayTurn(trace: SandboxTrace): Promise<void> {
+  if (running.value) return
 
   error.value = null
+  focusedTurnKey.value = trace.id
+  expandedWorkflowTurns.value = {
+    ...expandedWorkflowTurns.value,
+    [trace.id]: true,
+  }
+
   const ctrl = new AbortController()
   activeAbort = ctrl
   running.value = true
@@ -600,36 +766,15 @@ function runDemoPreset(preset: DemoPromptPreset): void {
   void runQuery(preset.question, activeSession.value?.mode ?? preset.recommendedMode)
 }
 
+function runFollowUp(prompt: string): void {
+  void runQuery(prompt, activeSession.value?.mode ?? mode.value)
+}
+
 function switchToDraftAndRetry(): void {
   mode.value = 'draft'
   error.value = null
   if (question.value.trim()) {
     void runQuery(question.value.trim(), 'draft')
-  }
-}
-
-function scrollToStage(stageId: SandboxWorkflowStageId): void {
-  activeStageId.value = stageId
-  expandedStages.value = {
-    ...expandedStages.value,
-    [stageId]: true,
-  }
-  void nextTick(() => {
-    const el = document.getElementById(`stage-${stageId}`)
-    el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  })
-}
-
-async function copySql(): Promise<void> {
-  if (!displaySql.value) return
-  try {
-    await navigator.clipboard.writeText(displaySql.value)
-    copiedSql.value = true
-    setTimeout(() => {
-      copiedSql.value = false
-    }, 1600)
-  } catch {
-    // ignore clipboard restrictions in headless tests
   }
 }
 
@@ -647,26 +792,6 @@ function sessionStatusBadge(session: SandboxSession): { label: string; cls: stri
     return { label: 'Verified', cls: 'status-pill--ok' }
   }
   return { label: 'Issues', cls: 'status-pill--err' }
-}
-
-function formatCellValue(colName: string, val: unknown): string {
-  if (val === null || val === undefined) return '—'
-  if (typeof val === 'boolean') return val ? 'TRUE' : 'FALSE'
-  if (typeof val === 'number') {
-    const lower = colName.toLowerCase()
-    if (
-      lower.includes('usd') ||
-      lower.includes('principal') ||
-      lower.includes('amount') ||
-      lower.includes('paid') ||
-      lower.includes('volume')
-    ) {
-      return `$${val.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
-    }
-    if (lower.includes('pct') || lower.includes('rate')) return `${val}%`
-    return val.toLocaleString('en-US')
-  }
-  return String(val)
 }
 
 onMounted(async () => {
@@ -763,14 +888,14 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <!-- Right Main Workbench -->
+      <!-- Right Main Multi-Turn Conversation Workbench -->
       <div class="trace-pane">
         <!-- Minimal empty state before user starts a session -->
         <div v-if="!activeSession" class="no-session-empty panel">
           <MessageSquarePlus :size="24" class="no-session-empty__icon" />
           <p class="no-session-empty__title">Start asking data</p>
           <p class="no-session-empty__sub">
-            Click New Session to choose a workspace and version.
+            Click New Session to choose a workspace and version, then explore your data across multi-turn conversations.
           </p>
           <button
             type="button"
@@ -783,9 +908,9 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <!-- Composer & Session Turn Bar -->
-        <form v-else class="composer panel" @submit.prevent="runQuery()">
-          <div v-if="activeSession" class="session-bar">
+        <template v-else>
+          <!-- Pinned Session Header -->
+          <header class="session-bar panel">
             <div class="session-bar__left">
               <strong class="session-bar__title">{{ activeSession.title }}</strong>
               <span class="ws-pill">
@@ -799,21 +924,26 @@ onBeforeUnmount(() => {
                 {{ sessionVersionLabel(activeSession) }}
               </span>
               <span class="session-bar__count">
-                {{ activeSession.traces.length }}
-                {{ activeSession.traces.length === 1 ? 'query' : 'queries' }}
+                {{ conversationTurns.length }}
+                {{ conversationTurns.length === 1 ? 'turn' : 'turns' }}
               </span>
             </div>
 
             <div class="session-bar__right">
-              <div v-if="activeSession.traces.length > 1" class="turn-tabs" role="tablist">
+              <div
+                v-if="activeSession.traces.length > 1"
+                class="turn-tabs"
+                role="navigation"
+                aria-label="Conversation turns"
+              >
                 <button
                   v-for="(tr, idx) in activeSession.traces"
                   :key="tr.id"
                   type="button"
-                  role="tab"
                   class="turn-tab"
-                  :class="{ 'is-active': activeTrace?.id === tr.id }"
-                  @click="selectTurn(tr)"
+                  :class="{ 'is-active': focusedTurnKey === tr.id }"
+                  :title="tr.question"
+                  @click="jumpToTurn(tr)"
                 >
                   <span
                     class="turn-dot"
@@ -828,717 +958,266 @@ onBeforeUnmount(() => {
                   Turn {{ idx + 1 }}
                 </button>
               </div>
-
-              <button
-                v-if="activeTrace && !running"
-                type="button"
-                class="replay-btn"
-                @click="replayActiveTrace"
-              >
-                <RotateCcw :size="12" />
-                Replay Process
-              </button>
             </div>
-          </div>
+          </header>
 
-          <div class="composer-row">
-            <input
-              ref="composerInputRef"
-              v-model="question"
-              class="composer-input"
-              placeholder="Ask a natural-language business question or follow up in this session…"
-              :disabled="!selectedWorkspaceId || running"
-            />
-            <button
-              v-if="running"
-              type="button"
-              class="stop-btn"
-              @click="cancelActiveRun"
-            >
-              <Square :size="13" />
-              Stop
-            </button>
-            <button
-              v-else
-              type="submit"
-              class="btn-primary run-btn"
-              :disabled="!selectedWorkspaceId || !question.trim()"
-            >
-              <Play :size="14" />
-              Verify NL2SQL
-            </button>
-          </div>
-
-          <div class="sample-row">
-            <span class="sample-label">Demo Scenarios:</span>
-            <button
-              v-for="preset in demoPresets"
-              :key="preset.id"
-              type="button"
-              class="sample-chip"
-              :class="`sample-chip--${preset.tone}`"
-              :disabled="running"
-              @click="runDemoPreset(preset)"
-            >
-              <span class="chip-badge">{{ preset.badge }}</span>
-              {{ preset.label }}
-            </button>
-          </div>
-
-          <div v-if="error" class="err-banner" role="alert">
-            <AlertCircle :size="14" />
-            <span>{{ error }}</span>
-            <button
-              v-if="isMissingPublishedReleaseError"
-              type="button"
-              class="err-action-btn"
-              @click="switchToDraftAndRetry"
-            >
-              Switch to Studio Draft
-            </button>
-          </div>
-        </form>
-
-        <!-- Active 7-Stage Workflow View -->
-        <div v-if="showWorkflowView" class="trace-stages">
-          <!-- Trace Summary Banner -->
-          <div class="trace-banner panel">
-            <div class="trace-banner__q">
-              <span class="q-tag">QUERY</span>
-              <p>{{ displayQuestion }}</p>
-            </div>
-            <div class="trace-meta">
-              <span class="mode-pill" :class="`mode-pill--${displayMode}`">
-                {{ displayRetrievalSource }}
-              </span>
-              <span class="gen-pill">Engine: DataAgent NL2SQL</span>
-              <span v-if="liveState?.isReplay" class="replay-pill">
-                <Loader2 :size="11" class="spin" /> Replaying Process…
-              </span>
-            </div>
-          </div>
-
-          <!-- Interactive 7-Stage Workflow Stepper + Live Timeline -->
-          <WorkflowPipelineStepper
-            :stages="displayStages"
-            :logs="displayLogs"
-            :active-stage-id="activeStageId"
-            :running="running"
-            :loop-count="displayIterations.length"
-            :max-iterations="displayMaxIterations"
-            :total-duration-ms="displayTotalDuration"
-            @select-stage="scrollToStage"
-          />
-
-          <!-- STAGE 1: Queries -->
-          <section
-            id="stage-queries"
-            class="stage-card panel"
-            :class="{
-              'is-focused': activeStageId === 'queries',
-              'is-collapsed': !expandedStages.queries,
-            }"
+          <!-- Scrollable Multi-Turn Conversation Thread -->
+          <div
+            ref="threadRef"
+            class="conversation-thread"
+            role="log"
+            aria-label="Ask Data conversation history"
           >
-            <header
-              class="stage-head stage-head--toggle"
-              role="button"
-              tabindex="0"
-              :aria-expanded="expandedStages.queries"
-              @click="toggleStage('queries')"
-              @keydown.enter.prevent="toggleStage('queries')"
-              @keydown.space.prevent="toggleStage('queries')"
-            >
-              <component
-                :is="expandedStages.queries ? ChevronDown : ChevronRight"
-                :size="14"
-                class="stage-chevron"
-              />
-              <span class="stage-num">1</span>
-              <h3><MessageSquare :size="14" /> Queries — Intent &amp; Constraint Decomposition</h3>
-              <span v-if="displayQueryAnalysis" class="meta-badge">
-                {{ displayQueryAnalysis.intent.replace(/_/g, ' ') }}
-              </span>
-              <span v-if="displayQueryAnalysis" class="meta-badge meta-badge--soft">
-                {{ displayQueryAnalysis.complexity }} complexity
-              </span>
-            </header>
+            <!-- Empty state inside a brand-new session -->
+            <div v-if="conversationTurns.length === 0" class="thread-empty">
+              <div class="thread-empty__icon">
+                <Bot :size="22" />
+              </div>
+              <h4 class="thread-empty__title">Ask Data — Multi-Turn Conversation</h4>
+              <p class="thread-empty__sub">
+                Ask a natural-language question below to generate and verify SQL, then continue following up in the same session to refine filters, drill down, or inspect previous turns.
+              </p>
+            </div>
 
-            <div v-if="expandedStages.queries" class="stage-body">
-              <div v-if="displayQueryAnalysis" class="query-analysis-body">
-                <p class="normalized-q">{{ displayQueryAnalysis.normalizedQuery }}</p>
-                <p v-if="displayQueryAnalysis.followUpContext" class="context-banner">
-                  <Sparkles :size="12" /> {{ displayQueryAnalysis.followUpContext }}
-                </p>
-                <div class="analysis-chips">
-                  <div v-if="displayQueryAnalysis.extractedEntities.length > 0" class="chip-group">
-                    <span class="group-label">Entities</span>
-                    <span v-for="ent in displayQueryAnalysis.extractedEntities" :key="ent" class="entity-chip">
-                      {{ ent }}
+            <!-- Chronological Turns: Turn 1 -> Turn 2 -> ... -> Turn N -->
+            <article
+              v-for="turn in conversationTurns"
+              :id="`conv-turn-${turn.key}`"
+              :key="turn.key"
+              class="conv-turn"
+              :class="{ 'is-focused': focusedTurnKey === turn.key }"
+            >
+              <!-- User Turn Bubble -->
+              <div class="msg-row msg-row--user">
+                <div class="user-bubble">
+                  <div class="user-bubble__meta">
+                    <span class="turn-badge">Turn {{ turn.turnNumber }}</span>
+                    <span v-if="turn.turnNumber > 1" class="followup-pill">
+                      <CornerDownRight :size="10" />
+                      Follow-up
                     </span>
+                    <span v-if="turn.createdAt" class="msg-time">{{ formatTurnTime(turn.createdAt) }}</span>
                   </div>
-                  <div v-if="displayQueryAnalysis.extractedMetrics.length > 0" class="chip-group">
-                    <span class="group-label">Metrics</span>
-                    <span v-for="m in displayQueryAnalysis.extractedMetrics" :key="m" class="metric-chip">
-                      {{ m }}
+                  <p class="user-bubble__text">{{ turn.question }}</p>
+                </div>
+                <span class="msg-avatar msg-avatar--user" aria-hidden="true">
+                  <User :size="14" />
+                </span>
+              </div>
+
+              <!-- Assistant Response + Per-Turn 7-Stage Workflow -->
+              <div class="msg-row msg-row--assistant">
+                <span
+                  class="msg-avatar msg-avatar--assistant"
+                  :class="{ 'is-live': turn.isLive }"
+                  aria-hidden="true"
+                >
+                  <Loader2 v-if="turn.isLive" :size="14" class="spin" />
+                  <Bot v-else :size="14" />
+                </span>
+
+                <div class="assistant-card panel">
+                  <div class="assistant-card__head">
+                    <strong class="assistant-name">DataAgent</strong>
+                    <span class="mode-pill" :class="`mode-pill--${turn.mode}`">
+                      {{ turn.retrievalSource }}
                     </span>
-                  </div>
-                  <div v-if="displayQueryAnalysis.extractedFilters.length > 0" class="chip-group">
-                    <span class="group-label">Filters</span>
-                    <span v-for="f in displayQueryAnalysis.extractedFilters" :key="f" class="filter-chip">
-                      {{ f }}
+                    <span class="status-pill" :class="turn.statusBadge.cls">
+                      {{ turn.statusBadge.label }}
                     </span>
-                  </div>
-                </div>
-              </div>
-              <p v-else class="empty-hint">Analyzing natural-language query…</p>
-            </div>
-          </section>
-
-          <!-- STAGE 2: Semantic Fetch -->
-          <section
-            id="stage-semantic_fetch"
-            class="stage-card panel"
-            :class="{
-              'is-focused': activeStageId === 'semantic_fetch',
-              'is-collapsed': !expandedStages.semantic_fetch,
-            }"
-          >
-            <header
-              class="stage-head stage-head--toggle"
-              role="button"
-              tabindex="0"
-              :aria-expanded="expandedStages.semantic_fetch"
-              @click="toggleStage('semantic_fetch')"
-              @keydown.enter.prevent="toggleStage('semantic_fetch')"
-              @keydown.space.prevent="toggleStage('semantic_fetch')"
-            >
-              <component
-                :is="expandedStages.semantic_fetch ? ChevronDown : ChevronRight"
-                :size="14"
-                class="stage-chevron"
-              />
-              <span class="stage-num">2</span>
-              <h3>
-                <Layers :size="14" /> Semantic Fetch — Ontology Recall &amp; Physical Bindings ({{
-                  displayRecalled.length
-                }})
-              </h3>
-            </header>
-
-            <div v-if="expandedStages.semantic_fetch" class="stage-body">
-              <div class="recalled-grid">
-                <div
-                  v-for="el in displayRecalled"
-                  :key="`${el.kind}-${el.apiName}`"
-                  class="recalled-pill"
-                >
-                  <span class="kind-tag">{{ el.kind }}</span>
-                  <strong>{{ el.name }}</strong>
-                  <code>{{ el.apiName }}</code>
-                  <span class="score-tag">{{ Math.round(el.score * 100) }}%</span>
-                </div>
-                <p v-if="displayRecalled.length === 0" class="empty-hint">
-                  {{ running ? 'Fetching semantic elements from ontology…' : 'No elements recalled.' }}
-                </p>
-              </div>
-
-              <div v-if="displayBindings" class="bindings-grid">
-                <div class="bind-box">
-                  <h4><Database :size="11" /> Bound Physical Tables</h4>
-                  <div v-for="tbl in displayBindings.tables" :key="tbl.alias" class="bind-line">
-                    <strong>{{ tbl.objectName }}</strong>
-                    <code>{{ tbl.tableFqn }} AS {{ tbl.alias }}</code>
-                    <span v-if="tbl.rowFilterSql" class="filter-tag">WHERE {{ tbl.rowFilterSql }}</span>
-                  </div>
-                </div>
-                <div class="bind-box">
-                  <h4><GitBranch :size="11" /> JOIN ON Paths &amp; Business Filters</h4>
-                  <div
-                    v-for="jp in displayBindings.joinPaths"
-                    :key="jp.linkName"
-                    class="bind-line"
-                  >
-                    <strong>{{ jp.linkName }} ({{ jp.cardinality }} · {{ jp.mode }})</strong>
-                    <code>{{ jp.joinSql }}</code>
-                  </div>
-                  <div
-                    v-for="w in displayBindings.wherePredicates"
-                    :key="w"
-                    class="bind-line"
-                  >
-                    <span class="filter-tag">WHERE {{ w }}</span>
-                  </div>
-                  <p
-                    v-if="
-                      displayBindings.joinPaths.length === 0 &&
-                      displayBindings.wherePredicates.length === 0
-                    "
-                    class="empty-hint"
-                  >
-                    Single-table scan with no extra join paths or business filters.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <!-- STAGE 3: Loop (Agent Reasoning & Self-Correction) -->
-          <section
-            id="stage-loop"
-            class="stage-card panel"
-            :class="{
-              'is-focused': activeStageId === 'loop',
-              'is-collapsed': !expandedStages.loop,
-            }"
-          >
-            <header
-              class="stage-head stage-head--toggle"
-              role="button"
-              tabindex="0"
-              :aria-expanded="expandedStages.loop"
-              @click="toggleStage('loop')"
-              @keydown.enter.prevent="toggleStage('loop')"
-              @keydown.space.prevent="toggleStage('loop')"
-            >
-              <component
-                :is="expandedStages.loop ? ChevronDown : ChevronRight"
-                :size="14"
-                class="stage-chevron"
-              />
-              <span class="stage-num">3</span>
-              <h3><RefreshCw :size="14" /> Loop — Iterative Reasoning &amp; Self-Correction</h3>
-              <span
-                class="status-pill"
-                :class="
-                  displayIterations.some((i) => i.status === 'blocked')
-                    ? 'status-pill--err'
-                    : displayIterations.length > 1
-                      ? 'status-pill--warn'
-                      : 'status-pill--ok'
-                "
-              >
-                {{
-                  displayIterations.some((i) => i.status === 'blocked')
-                    ? 'HALTED BY GUARDRAIL'
-                    : displayIterations.length > 1
-                      ? `${displayIterations.length} ITERATIONS · AUTO-REPAIRED`
-                      : `ITERATION ${Math.max(1, displayIterations.length)} / ${displayMaxIterations}`
-                }}
-              </span>
-            </header>
-
-            <div v-if="expandedStages.loop" class="stage-body">
-              <div v-if="displayIterations.length > 0" class="loop-cards">
-                <div
-                  v-for="iter in displayIterations"
-                  :key="iter.iteration"
-                  class="loop-iter-card"
-                  :class="[
-                    `loop-iter-card--${iter.status}`,
-                    { 'is-active': selectedAttempt === iter.iteration },
-                  ]"
-                  @click="selectedAttempt = iter.iteration"
-                >
-                  <div class="loop-iter-head">
-                    <span class="iter-badge">Iteration #{{ iter.iteration }}</span>
-                    <span class="iter-status" :class="`iter-status--${iter.status}`">
-                      {{
-                        iter.status === 'retrying'
-                          ? 'Diagnostic Found -> Retry'
-                          : iter.status === 'blocked'
-                            ? 'Blocked'
-                            : iter.status === 'succeeded'
-                              ? 'Converged'
-                              : 'Failed'
-                      }}
-                    </span>
-                    <span class="iter-dur">{{ iter.durationMs }}ms</span>
-                  </div>
-                  <p class="iter-plan">{{ iter.plan }}</p>
-                  <div v-if="iter.feedback" class="iter-callout iter-callout--warn">
-                    <AlertTriangle :size="12" />
-                    <span><strong>Loop Feedback:</strong> {{ iter.feedback }}</span>
-                  </div>
-                  <div v-if="iter.correctionApplied" class="iter-callout iter-callout--ok">
-                    <CheckCircle2 :size="12" />
-                    <span><strong>Self-Correction Applied:</strong> {{ iter.correctionApplied }}</span>
-                  </div>
-                </div>
-              </div>
-              <p v-else class="empty-hint">Waiting for Agent Loop to start…</p>
-            </div>
-          </section>
-
-          <!-- STAGE 4: Generate SQL -->
-          <section
-            id="stage-generate_sql"
-            class="stage-card panel"
-            :class="{
-              'is-focused': activeStageId === 'generate_sql',
-              'is-collapsed': !expandedStages.generate_sql,
-            }"
-          >
-            <header
-              class="stage-head stage-head--toggle"
-              role="button"
-              tabindex="0"
-              :aria-expanded="expandedStages.generate_sql"
-              @click="toggleStage('generate_sql')"
-              @keydown.enter.prevent="toggleStage('generate_sql')"
-              @keydown.space.prevent="toggleStage('generate_sql')"
-            >
-              <component
-                :is="expandedStages.generate_sql ? ChevronDown : ChevronRight"
-                :size="14"
-                class="stage-chevron"
-              />
-              <span class="stage-num">4</span>
-              <h3><Code2 :size="14" /> Generate SQL — Executable Query Synthesis</h3>
-              <span class="meta-badge meta-badge--soft">{{ displaySqlDialect }}</span>
-
-              <div v-if="displayIterations.length > 1 && !running" class="attempt-switch" @click.stop>
-                <button
-                  v-for="iter in displayIterations"
-                  :key="iter.iteration"
-                  type="button"
-                  class="attempt-btn"
-                  :class="{ 'is-active': selectedAttempt === iter.iteration }"
-                  @click="selectedAttempt = iter.iteration"
-                >
-                  Attempt #{{ iter.iteration }}
-                  {{ iter.status === 'retrying' ? '(Draft)' : '(Repaired)' }}
-                </button>
-              </div>
-
-              <button
-                v-if="displaySql"
-                type="button"
-                class="copy-btn"
-                @click.stop="copySql"
-              >
-                <Check v-if="copiedSql" :size="12" />
-                <Copy v-else :size="12" />
-                {{ copiedSql ? 'Copied' : 'Copy SQL' }}
-              </button>
-            </header>
-
-            <div v-if="expandedStages.generate_sql" class="stage-body">
-              <pre v-if="displaySql" class="sql-block">{{ displaySql }}</pre>
-              <p v-else class="empty-hint">Synthesizing SQL query…</p>
-            </div>
-          </section>
-
-          <!-- STAGE 5: Security Guardrail -->
-          <section
-            id="stage-security_guardrail"
-            class="stage-card panel"
-            :class="{
-              'is-focused': activeStageId === 'security_guardrail',
-              'is-collapsed': !expandedStages.security_guardrail,
-            }"
-          >
-            <header
-              class="stage-head stage-head--toggle"
-              role="button"
-              tabindex="0"
-              :aria-expanded="expandedStages.security_guardrail"
-              @click="toggleStage('security_guardrail')"
-              @keydown.enter.prevent="toggleStage('security_guardrail')"
-              @keydown.space.prevent="toggleStage('security_guardrail')"
-            >
-              <component
-                :is="expandedStages.security_guardrail ? ChevronDown : ChevronRight"
-                :size="14"
-                class="stage-chevron"
-              />
-              <span class="stage-num">5</span>
-              <h3>
-                <component
-                  :is="displayGuardrail?.verdict === 'blocked' ? ShieldAlert : ShieldCheck"
-                  :size="14"
-                />
-                Security Guardrail — Governance, Read-Only &amp; PII Enforcement
-              </h3>
-              <span
-                v-if="displayGuardrail"
-                class="status-pill"
-                :class="
-                  displayGuardrail.verdict === 'blocked'
-                    ? 'status-pill--err'
-                    : displayGuardrail.verdict === 'masked'
-                      ? 'status-pill--warn'
-                      : 'status-pill--ok'
-                "
-              >
-                {{
-                  displayGuardrail.verdict === 'blocked'
-                    ? `BLOCKED · RISK ${displayGuardrail.riskScore}/100`
-                    : displayGuardrail.verdict === 'masked'
-                      ? `PASSED WITH PII MASKING · RISK ${displayGuardrail.riskScore}/100`
-                      : `PASSED · RISK ${displayGuardrail.riskScore}/100`
-                }}
-              </span>
-            </header>
-
-            <div v-if="expandedStages.security_guardrail" class="stage-body">
-              <template v-if="displayGuardrail">
-                <div class="guardrail-meta">
-                  <span>Policy Profile: <strong>{{ displayGuardrail.policyProfile }}</strong></span>
-                  <div class="risk-meter">
-                    <span>Risk Score</span>
-                    <div class="risk-bar">
-                      <div
-                        class="risk-bar__fill"
-                        :class="`risk-${displayGuardrail.verdict}`"
-                        :style="{ width: `${Math.max(6, displayGuardrail.riskScore)}%` }"
-                      />
-                    </div>
-                    <strong>{{ displayGuardrail.riskScore }}/100</strong>
-                  </div>
-                </div>
-
-                <div v-if="displayGuardrail.blockedReason" class="guardrail-block-alert">
-                  <ShieldAlert :size="15" />
-                  <div>
-                    <strong>Execution Halted by Security Guardrail</strong>
-                    <p>{{ displayGuardrail.blockedReason }}</p>
-                  </div>
-                </div>
-
-                <div class="guardrail-rules">
-                  <div
-                    v-for="rule in displayGuardrail.rules"
-                    :key="rule.id"
-                    class="rule-row"
-                    :class="`rule-row--${rule.status}`"
-                  >
-                    <span class="rule-badge">{{ rule.status.toUpperCase() }}</span>
-                    <div class="rule-body">
-                      <strong>{{ rule.ruleName }}</strong>
-                      <p>{{ rule.detail }}</p>
-                      <div v-if="rule.affectedColumns.length > 0" class="rule-cols">
-                        <code v-for="c in rule.affectedColumns" :key="c">{{ c }}</code>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </template>
-              <p v-else class="empty-hint">Pending Security Guardrail policy evaluation…</p>
-            </div>
-          </section>
-
-          <!-- STAGE 6: SQL Validation -->
-          <section
-            id="stage-sql_validation"
-            class="stage-card panel"
-            :class="{
-              'is-focused': activeStageId === 'sql_validation',
-              'is-collapsed': !expandedStages.sql_validation,
-            }"
-          >
-            <header
-              class="stage-head stage-head--toggle"
-              role="button"
-              tabindex="0"
-              :aria-expanded="expandedStages.sql_validation"
-              @click="toggleStage('sql_validation')"
-              @keydown.enter.prevent="toggleStage('sql_validation')"
-              @keydown.space.prevent="toggleStage('sql_validation')"
-            >
-              <component
-                :is="expandedStages.sql_validation ? ChevronDown : ChevronRight"
-                :size="14"
-                class="stage-chevron"
-              />
-              <span class="stage-num">6</span>
-              <h3>
-                <component
-                  :is="displayValidation?.valid ? ShieldCheck : ShieldAlert"
-                  :size="14"
-                />
-                SQL Validation — Static AST &amp; OpenMetadata Schema Verification
-              </h3>
-              <span
-                v-if="displayValidation"
-                class="status-pill"
-                :class="displayValidation.valid ? 'status-pill--ok' : 'status-pill--err'"
-              >
-                {{
-                  displayValidation.valid
-                    ? 'PASSED — Tables, Columns & Joins Verified'
-                    : 'DIAGNOSTICS FOUND'
-                }}
-              </span>
-            </header>
-
-            <div v-if="expandedStages.sql_validation" class="stage-body">
-              <template v-if="displayValidation">
-                <div class="val-meta">
-                  <span>Tables: <code>{{ displayValidation.referencedTables.join(', ') || '—' }}</code></span>
-                  <span>Columns: <code>{{ displayValidation.referencedColumns.join(', ') || '—' }}</code></span>
-                </div>
-
-                <div v-if="displayValidation.diagnostics.length > 0" class="diag-list">
-                  <div
-                    v-for="(d, idx) in displayValidation.diagnostics"
-                    :key="idx"
-                    class="diag-row"
-                    :class="`diag-row--${d.severity}`"
-                  >
-                    <component :is="d.severity === 'error' ? AlertCircle : AlertTriangle" :size="14" />
-                    <div>
-                      <strong>{{ d.code }}</strong> — {{ d.message }}
-                      <p v-if="d.suggestion" class="diag-suggestion">{{ d.suggestion }}</p>
-                    </div>
-                  </div>
-                </div>
-                <p v-else class="val-ok">
-                  <CheckCircle2 :size="14" /> AST parsed cleanly; every table, column, enum literal, and
-                  join key matches OpenMetadata metadata.
-                </p>
-
-                <div
-                  v-if="displayValidation.piiSafeSamplesChecked.length > 0"
-                  class="sample-verify"
-                >
-                  <h4>PII-Safe Sample Value Verification</h4>
-                  <div class="sample-verify-list">
-                    <div
-                      v-for="sv in displayValidation.piiSafeSamplesChecked"
-                      :key="`${sv.tableFqn}.${sv.column}`"
-                      class="sv-pill"
+                    <span class="dur-chip">{{ formatDuration(turn.totalDurationMs) }}</span>
+                    <button
+                      v-if="turn.trace && !running"
+                      type="button"
+                      class="replay-btn"
+                      @click="replayTurn(turn.trace)"
                     >
-                      <code>{{ sv.column }}</code>
-                      <span v-if="sv.piiMasked" class="pii-tag">PII Masked</span>
-                      <span v-else>{{ sv.sampleValues.slice(0, 5).join(', ') }}</span>
-                    </div>
-                  </div>
-                </div>
-              </template>
-              <p v-else class="empty-hint">Pending static AST &amp; OpenMetadata schema check…</p>
-            </div>
-          </section>
-
-          <!-- STAGE 7: Dry Run -->
-          <section
-            id="stage-dry_run"
-            class="stage-card panel"
-            :class="{
-              'is-focused': activeStageId === 'dry_run',
-              'is-collapsed': !expandedStages.dry_run,
-            }"
-          >
-            <header
-              class="stage-head stage-head--toggle"
-              role="button"
-              tabindex="0"
-              :aria-expanded="expandedStages.dry_run"
-              @click="toggleStage('dry_run')"
-              @keydown.enter.prevent="toggleStage('dry_run')"
-              @keydown.space.prevent="toggleStage('dry_run')"
-            >
-              <component
-                :is="expandedStages.dry_run ? ChevronDown : ChevronRight"
-                :size="14"
-                class="stage-chevron"
-              />
-              <span class="stage-num">7</span>
-              <h3><Table2 :size="14" /> Dry Run — EXPLAIN Plan &amp; Read-Only Preview</h3>
-              <span
-                v-if="displayDryRun"
-                class="status-pill"
-                :class="
-                  displayDryRun.status === 'executed'
-                    ? 'status-pill--ok'
-                    : displayDryRun.status === 'skipped_guardrail'
-                      ? 'status-pill--err'
-                      : 'status-pill--neutral'
-                "
-              >
-                {{
-                  displayDryRun.status === 'executed'
-                    ? `EXECUTED · ${displayDryRun.returnedRows} ROWS`
-                    : displayDryRun.status === 'skipped_guardrail'
-                      ? 'SKIPPED — GUARDRAIL BLOCKED'
-                      : 'SKIPPED'
-                }}
-              </span>
-            </header>
-
-            <div v-if="expandedStages.dry_run" class="stage-body">
-              <template v-if="displayDryRun">
-                <div v-if="displayDryRun.status === 'executed'" class="dry-run-body">
-                  <div class="dry-metrics-strip">
-                    <div class="dry-kpi">
-                      <span>Engine</span>
-                      <strong>{{ displayDryRun.engine }}</strong>
-                    </div>
-                    <div class="dry-kpi">
-                      <span>Query Latency</span>
-                      <strong>{{ displayDryRun.executionTimeMs }}ms</strong>
-                    </div>
-                    <div class="dry-kpi">
-                      <span>Estimated Cost</span>
-                      <strong>{{ displayDryRun.estimatedCost }}</strong>
-                    </div>
-                    <div class="dry-kpi">
-                      <span>Rows Scanned</span>
-                      <strong>{{ displayDryRun.scannedRows.toLocaleString('en-US') }}</strong>
-                    </div>
-                    <div class="dry-kpi">
-                      <span>Preview Limit</span>
-                      <strong>{{ displayDryRun.returnedRows }} / {{ displayDryRun.rowLimit }}</strong>
-                    </div>
-                  </div>
-
-                  <div v-if="displayDryRun.maskedColumns.length > 0" class="masked-note">
-                    <ShieldCheck :size="13" />
-                    <span>
-                      Dynamic PII protection active on:
-                      <code>{{ displayDryRun.maskedColumns.join(', ') }}</code>
-                    </span>
-                  </div>
-
-                  <div v-if="displayDryRun.previewRows.length > 0" class="preview-table-wrap">
-                    <table class="preview-table">
-                      <thead>
-                        <tr>
-                          <th v-for="col in displayDryRun.columns" :key="col">{{ col }}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="(row, rIdx) in displayDryRun.previewRows" :key="rIdx">
-                          <td v-for="col in displayDryRun.columns" :key="col">
-                            {{ formatCellValue(col, row[col]) }}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div v-if="displayDryRun.explainSteps.length > 0" class="explain-box">
-                    <button type="button" class="explain-toggle" @click="showExplain = !showExplain">
-                      <span>Query EXPLAIN Plan ({{ displayDryRun.explainSteps.length }} steps)</span>
-                      <span>{{ showExplain ? 'Hide' : 'Show' }}</span>
+                      <RotateCcw :size="11" />
+                      Replay
                     </button>
-                    <pre v-if="showExplain" class="explain-pre">{{ displayDryRun.explainSteps.join('\n') }}</pre>
                   </div>
 
-                  <p class="exec-note">{{ displayDryRun.note }}</p>
-                </div>
+                  <p v-if="turn.queryAnalysis?.followUpContext" class="turn-context-banner">
+                    <Sparkles :size="11" />
+                    {{ turn.queryAnalysis.followUpContext }}
+                  </p>
 
-                <div v-else class="dry-skipped-box">
-                  <ShieldAlert :size="16" />
-                  <div>
-                    <strong>Dry Run Not Executed</strong>
-                    <p>{{ displayDryRun.note }}</p>
+                  <p class="assistant-summary" :class="{ 'is-live': turn.isLive }">
+                    {{ turn.assistantSummary }}
+                  </p>
+
+                  <!-- Compact Summary Metrics & Workflow Trace Toggle -->
+                  <div class="assistant-toolbar">
+                    <button
+                      type="button"
+                      class="workflow-toggle-btn"
+                      :aria-expanded="isTurnWorkflowExpanded(turn)"
+                      @click="toggleTurnWorkflow(turn)"
+                    >
+                      <component
+                        :is="isTurnWorkflowExpanded(turn) ? ChevronDown : ChevronRight"
+                        :size="13"
+                      />
+                      <span>
+                        {{ isTurnWorkflowExpanded(turn) ? 'Hide 7-Stage Pipeline' : 'Inspect 7-Stage Pipeline' }}
+                      </span>
+                      <span class="mini-stage-dots" aria-hidden="true">
+                        <span
+                          v-for="st in turn.stages"
+                          :key="st.id"
+                          class="mini-dot"
+                          :class="`mini-dot--${st.status}`"
+                          :title="`${st.label}: ${st.status}`"
+                        />
+                      </span>
+                    </button>
+
+                    <div class="toolbar-facts">
+                      <span v-if="turn.dryRun?.status === 'executed'" class="fact-pill fact-pill--ok">
+                        {{ turn.dryRun.returnedRows }} preview rows
+                      </span>
+                      <span v-if="turn.iterations.length > 1" class="fact-pill fact-pill--warn">
+                        {{ turn.iterations.length }} loop passes
+                      </span>
+                      <button
+                        v-if="turn.currentSql && !turn.isLive"
+                        type="button"
+                        class="inline-copy-btn"
+                        @click="copyTurnSql(turn)"
+                      >
+                        <Check v-if="copiedTurnKey === turn.key" :size="11" />
+                        <Copy v-else :size="11" />
+                        {{ copiedTurnKey === turn.key ? 'Copied SQL' : 'Copy SQL' }}
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Per-Turn Expandable 7-Stage Workflow Detail -->
+                  <div v-if="isTurnWorkflowExpanded(turn)" class="turn-workflow-wrap">
+                    <TurnWorkflowDetail
+                      :turn-key="turn.key"
+                      :is-primary-turn="turn.isLatest"
+                      :stages="turn.stages"
+                      :logs="turn.logs"
+                      :query-analysis="turn.queryAnalysis"
+                      :recalled="turn.recalled"
+                      :bindings="turn.bindings"
+                      :iterations="turn.iterations"
+                      :max-iterations="turn.maxIterations"
+                      :sql-dialect="turn.sqlDialect"
+                      :current-sql="turn.currentSql"
+                      :guardrail="turn.guardrail"
+                      :validation="turn.validation"
+                      :dry-run="turn.dryRun"
+                      :total-duration-ms="turn.totalDurationMs"
+                      :running="turn.isLive"
+                    />
                   </div>
                 </div>
-              </template>
-              <p v-else class="empty-hint">Waiting for Dry Run execution…</p>
+              </div>
+
+              <!-- Contextual Follow-up Suggestions beneath the Latest Completed Turn -->
+              <div
+                v-if="turn.isLatest && !running && followUpSuggestions.length > 0"
+                class="followup-suggestions"
+              >
+                <span class="followup-suggestions__label">
+                  <Sparkles :size="11" />
+                  Follow up on Turn {{ turn.turnNumber }}:
+                </span>
+                <div class="followup-chips">
+                  <button
+                    v-for="prompt in followUpSuggestions"
+                    :key="prompt"
+                    type="button"
+                    class="followup-chip"
+                    @click="runFollowUp(prompt)"
+                  >
+                    <CornerDownRight :size="11" />
+                    <span>{{ prompt }}</span>
+                  </button>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <!-- Pinned Bottom Multi-Turn Composer -->
+          <form class="composer panel" @submit.prevent="runQuery()">
+            <div v-if="activeSession.traces.length > 0" class="composer-context-bar">
+              <span class="composer-context-hint">
+                <CornerDownRight :size="12" />
+                Continuing multi-turn conversation · Turn {{ activeSession.traces.length + 1 }} inherits context from Turn {{ activeSession.traces.length }}
+              </span>
+              <button
+                type="button"
+                class="scenarios-toggle-btn"
+                @click="showDemoScenariosInChat = !showDemoScenariosInChat"
+              >
+                {{ showDemoScenariosInChat ? 'Hide Demo Scenarios' : 'Demo Scenarios' }}
+              </button>
             </div>
-          </section>
-        </div>
+
+            <div v-if="error" class="err-banner" role="alert">
+              <AlertCircle :size="14" />
+              <span>{{ error }}</span>
+              <button
+                v-if="isMissingPublishedReleaseError"
+                type="button"
+                class="err-action-btn"
+                @click="switchToDraftAndRetry"
+              >
+                Switch to Studio Draft
+              </button>
+            </div>
+
+            <div class="composer-row">
+              <input
+                ref="composerInputRef"
+                v-model="question"
+                class="composer-input"
+                :placeholder="composerPlaceholder"
+                :disabled="!selectedWorkspaceId || running"
+              />
+              <button
+                v-if="running"
+                type="button"
+                class="stop-btn"
+                @click="cancelActiveRun"
+              >
+                <Square :size="13" />
+                Stop
+              </button>
+              <button
+                v-else
+                type="submit"
+                class="btn-primary run-btn"
+                :disabled="!selectedWorkspaceId || !question.trim()"
+              >
+                <Send :size="13" />
+                {{ activeSession.traces.length > 0 ? 'Send Follow-Up' : 'Ask Data' }}
+              </button>
+            </div>
+
+            <div
+              v-if="activeSession.traces.length === 0 || showDemoScenariosInChat"
+              class="sample-row"
+            >
+              <span class="sample-label">Demo Scenarios:</span>
+              <button
+                v-for="preset in demoPresets"
+                :key="preset.id"
+                type="button"
+                class="sample-chip"
+                :class="`sample-chip--${preset.tone}`"
+                :disabled="running"
+                @click="runDemoPreset(preset)"
+              >
+                <span class="chip-badge">{{ preset.badge }}</span>
+                {{ preset.label }}
+              </button>
+            </div>
+          </form>
+        </template>
       </div>
     </div>
 
@@ -1673,6 +1352,7 @@ onBeforeUnmount(() => {
 .no-session-empty__sub {
   font-size: 12.5px;
   color: var(--text-muted);
+  max-width: 440px;
   margin-bottom: 6px;
 }
 
@@ -1802,32 +1482,24 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-/* Right main pane */
+/* Right main chat pane: Pinned Header + Scrollable Conversation Thread + Pinned Bottom Composer */
 .trace-pane {
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  overflow-y: auto;
-  padding-right: 2px;
-}
-
-.composer {
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  flex-shrink: 0;
+  overflow: hidden;
 }
 
 .session-bar {
+  padding: 10px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .session-bar__left {
@@ -1835,18 +1507,24 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 .session-bar__title {
   font-size: 13px;
   font-weight: 700;
   color: var(--text);
+  max-width: 360px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .session-bar__count {
   font-size: 11px;
+  font-weight: 600;
   color: var(--text-muted);
-  padding: 1px 7px;
+  padding: 1px 8px;
   border-radius: var(--radius-pill);
   background: var(--surface-muted);
 }
@@ -1865,6 +1543,8 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: var(--surface-soft);
   border: 1px solid var(--border);
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .turn-tab {
@@ -1878,6 +1558,11 @@ onBeforeUnmount(() => {
   font-size: 11px;
   font-weight: 650;
   color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.turn-tab:hover {
+  color: var(--accent-strong);
 }
 
 .turn-tab.is-active {
@@ -1901,17 +1586,193 @@ onBeforeUnmount(() => {
   background: var(--danger);
 }
 
+/* Conversation Thread */
+.conversation-thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 4px 4px 12px 2px;
+}
+
+.thread-empty {
+  margin: auto;
+  max-width: 520px;
+  padding: 36px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.thread-empty__icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.thread-empty__title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.thread-empty__sub {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.conv-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.msg-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.msg-row--user {
+  justify-content: flex-end;
+}
+
+.msg-row--assistant {
+  justify-content: flex-start;
+}
+
+.msg-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.msg-avatar--user {
+  background: var(--accent);
+  color: #fff;
+}
+
+.msg-avatar--assistant {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border: 1px solid #c7d2fe;
+}
+
+.msg-avatar--assistant.is-live {
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.user-bubble {
+  max-width: min(760px, 84%);
+  padding: 10px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
+  color: #fff;
+  box-shadow: 0 6px 18px -10px rgba(79, 70, 229, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.user-bubble__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  opacity: 0.9;
+}
+
+.turn-badge {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.2);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.followup-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.16);
+  font-weight: 600;
+}
+
+.msg-time {
+  margin-left: auto;
+  font-size: 10px;
+  opacity: 0.8;
+}
+
+.user-bubble__text {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.assistant-card {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.conv-turn.is-focused .assistant-card {
+  border-color: #c7d2fe;
+}
+
+.assistant-card__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.assistant-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.dur-chip {
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
 .replay-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
   background: #fff;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 650;
 }
 
@@ -1919,6 +1780,222 @@ onBeforeUnmount(() => {
   border-color: var(--accent);
   color: var(--accent-strong);
   background: var(--accent-soft);
+}
+
+.turn-context-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+  align-self: flex-start;
+}
+
+.assistant-summary {
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.55;
+}
+
+.assistant-summary.is-live {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.assistant-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.workflow-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.workflow-toggle-btn:hover {
+  border-color: #a5b4fc;
+  color: var(--accent-strong);
+  background: #fff;
+}
+
+.mini-stage-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+.mini-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.mini-dot--completed {
+  background: var(--success);
+}
+
+.mini-dot--running {
+  background: var(--accent);
+}
+
+.mini-dot--warning,
+.mini-dot--retrying {
+  background: #f59e0b;
+}
+
+.mini-dot--blocked,
+.mini-dot--failed {
+  background: var(--danger);
+}
+
+.toolbar-facts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fact-pill {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.fact-pill--ok {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.fact-pill--warn {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.inline-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.inline-copy-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.turn-workflow-wrap {
+  margin-top: 2px;
+}
+
+/* Follow-up Suggestions */
+.followup-suggestions {
+  margin-left: 38px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.followup-suggestions__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.followup-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.followup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border: 1px solid #c7d2fe;
+  border-radius: var(--radius-pill);
+  background: #fff;
+  color: var(--accent-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.followup-chip:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+/* Pinned Bottom Composer */
+.composer {
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.composer-context-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.composer-context-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--accent-strong);
+}
+
+.scenarios-toggle-btn {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.scenarios-toggle-btn:hover {
+  border-color: #a5b4fc;
+  color: var(--accent-strong);
 }
 
 .composer-row {
@@ -1940,6 +2017,10 @@ onBeforeUnmount(() => {
   height: 38px;
   padding: 0 16px;
   font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .stop-btn {
@@ -2012,66 +2093,6 @@ onBeforeUnmount(() => {
   color: #0e7490;
 }
 
-/* Trace View */
-.trace-stages {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-bottom: 16px;
-}
-
-.trace-banner {
-  padding: 10px 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.trace-banner__q {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.trace-banner__q p {
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--text);
-}
-
-.q-tag {
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 9.5px;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  flex-shrink: 0;
-}
-
-.trace-meta {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.replay-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-size: 10.5px;
-  font-weight: 700;
-}
-
 .mode-pill {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
@@ -2088,14 +2109,6 @@ onBeforeUnmount(() => {
 .mode-pill--published {
   background: #ecfeff;
   color: #0e7490;
-}
-
-.gen-pill {
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-muted);
-  font-size: 10.5px;
-  color: var(--text-muted);
 }
 
 .status-pill {
@@ -2122,753 +2135,14 @@ onBeforeUnmount(() => {
   color: var(--danger);
 }
 
+.status-pill--live {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
 .status-pill--neutral {
   background: var(--surface-muted);
   color: var(--text-muted);
-}
-
-/* Stage Cards */
-.stage-card {
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.stage-card.is-collapsed {
-  gap: 0;
-}
-
-.stage-card.is-focused {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
-}
-
-.stage-head--toggle {
-  cursor: pointer;
-  user-select: none;
-  border-radius: 6px;
-}
-
-.stage-head--toggle:hover h3 {
-  color: var(--accent-strong);
-}
-
-.stage-chevron {
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.stage-body {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
-.stage-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.stage-head h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.stage-num {
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
-.meta-badge {
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-size: 10.5px;
-  font-weight: 700;
-  text-transform: capitalize;
-}
-
-.meta-badge--soft {
-  background: var(--surface-muted);
-  color: var(--text-secondary);
-}
-
-/* Stage 1: Queries */
-.query-analysis-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.normalized-q {
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-
-.context-banner {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-.analysis-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.chip-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-}
-
-.group-label {
-  font-size: 10.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  color: var(--text-subtle);
-}
-
-.entity-chip,
-.metric-chip,
-.filter-chip {
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.entity-chip {
-  background: #eef2ff;
-  color: #3730a3;
-}
-
-.metric-chip {
-  background: #ecfdf5;
-  color: #065f46;
-}
-
-.filter-chip {
-  background: #fffbeb;
-  color: #92400e;
-  font-family: var(--font-mono);
-}
-
-/* Stage 2: Semantic Fetch */
-.recalled-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.recalled-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 9px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-soft);
-  font-size: 12px;
-}
-
-.kind-tag {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.score-tag {
-  font-size: 10.5px;
-  color: var(--text-muted);
-}
-
-.bindings-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.bind-box {
-  padding: 9px 11px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--surface-soft);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.bind-box h4 {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-
-.bind-line {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 12px;
-}
-
-.bind-line code {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--accent-strong);
-  word-break: break-word;
-}
-
-.filter-tag {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: #b45309;
-}
-
-/* Stage 3: Loop */
-.loop-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.loop-iter-card {
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface-soft);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  cursor: pointer;
-}
-
-.loop-iter-card.is-active {
-  border-color: var(--accent);
-  background: #fff;
-  box-shadow: var(--shadow-xs);
-}
-
-.loop-iter-card--retrying {
-  border-left: 3px solid #f59e0b;
-}
-
-.loop-iter-card--succeeded {
-  border-left: 3px solid var(--success);
-}
-
-.loop-iter-card--blocked,
-.loop-iter-card--failed {
-  border-left: 3px solid var(--danger);
-}
-
-.loop-iter-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.iter-badge {
-  font-size: 11px;
-  font-weight: 700;
-  font-family: var(--font-mono);
-  color: var(--text);
-}
-
-.iter-status {
-  padding: 1px 7px;
-  border-radius: var(--radius-pill);
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.iter-status--succeeded {
-  background: var(--success-soft);
-  color: var(--success);
-}
-
-.iter-status--retrying {
-  background: #fef3c7;
-  color: #b45309;
-}
-
-.iter-status--blocked,
-.iter-status--failed {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.iter-dur {
-  margin-left: auto;
-  font-size: 10.5px;
-  font-family: var(--font-mono);
-  color: var(--text-subtle);
-}
-
-.iter-plan {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.iter-callout {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 6px 9px;
-  border-radius: 7px;
-  font-size: 11.5px;
-}
-
-.iter-callout--warn {
-  background: #fffbeb;
-  color: #92400e;
-}
-
-.iter-callout--ok {
-  background: var(--success-soft);
-  color: #065f46;
-}
-
-/* Stage 4: SQL */
-.attempt-switch {
-  display: inline-flex;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.attempt-btn {
-  padding: 3px 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface-soft);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.attempt-btn.is-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-}
-
-.copy-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 9px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.copy-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent-strong);
-}
-
-.sql-block {
-  margin: 0;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: #0f172a;
-  color: #e2e8f0;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 1.55;
-  overflow-x: auto;
-  white-space: pre-wrap;
-}
-
-/* Stage 5: Security Guardrail */
-.guardrail-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.risk-meter {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11.5px;
-}
-
-.risk-bar {
-  width: 96px;
-  height: 7px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-muted);
-  overflow: hidden;
-}
-
-.risk-bar__fill {
-  height: 100%;
-  border-radius: var(--radius-pill);
-}
-
-.risk-passed {
-  background: var(--success);
-}
-
-.risk-masked {
-  background: #f59e0b;
-}
-
-.risk-blocked {
-  background: var(--danger);
-}
-
-.guardrail-block-alert {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 10px 12px;
-  border-radius: 9px;
-  border: 1px solid #fca5a5;
-  background: var(--danger-soft);
-  color: #991b1b;
-  font-size: 12px;
-}
-
-.guardrail-rules {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.rule-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--surface-soft);
-  font-size: 11.5px;
-}
-
-.rule-row--blocked {
-  border-color: #fca5a5;
-  background: #fef2f2;
-}
-
-.rule-row--masked,
-.rule-row--warning {
-  border-color: #fcd34d;
-  background: #fffbeb;
-}
-
-.rule-badge {
-  padding: 2px 6px;
-  border-radius: 5px;
-  font-size: 9.5px;
-  font-weight: 800;
-  background: var(--success-soft);
-  color: var(--success);
-  flex-shrink: 0;
-}
-
-.rule-row--blocked .rule-badge {
-  background: var(--danger);
-  color: #fff;
-}
-
-.rule-row--masked .rule-badge,
-.rule-row--warning .rule-badge {
-  background: #f59e0b;
-  color: #fff;
-}
-
-.rule-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.rule-body p {
-  color: var(--text-secondary);
-}
-
-.rule-cols {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 3px;
-}
-
-.rule-cols code {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(15, 23, 42, 0.06);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-}
-
-/* Stage 6: SQL Validation */
-.val-meta {
-  display: flex;
-  gap: 16px;
-  flex-wrap: wrap;
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
-.val-meta code {
-  font-family: var(--font-mono);
-  color: var(--text-secondary);
-}
-
-.val-ok {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--success);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.diag-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.diag-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 12px;
-}
-
-.diag-row--error {
-  background: var(--danger-soft);
-  color: #991b1b;
-}
-
-.diag-row--warning {
-  background: #fffbeb;
-  color: #92400e;
-}
-
-.diag-suggestion {
-  margin-top: 2px;
-  font-size: 11px;
-  opacity: 0.9;
-}
-
-.sample-verify h4 {
-  font-size: 11px;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  margin-bottom: 5px;
-}
-
-.sample-verify-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.sv-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  font-size: 11px;
-}
-
-.pii-tag {
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--danger-soft);
-  color: var(--danger);
-  font-weight: 700;
-}
-
-/* Stage 7: Dry Run */
-.dry-run-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.dry-metrics-strip {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.dry-kpi {
-  padding: 8px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--surface-soft);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.dry-kpi span {
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  color: var(--text-subtle);
-}
-
-.dry-kpi strong {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.masked-note {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: #fffbeb;
-  color: #92400e;
-  font-size: 11.5px;
-}
-
-.masked-note code {
-  font-family: var(--font-mono);
-  font-weight: 700;
-}
-
-.preview-table-wrap {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow-x: auto;
-}
-
-.preview-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.preview-table th {
-  text-align: left;
-  padding: 7px 10px;
-  background: var(--surface-soft);
-  border-bottom: 1px solid var(--border);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-
-.preview-table td {
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.preview-table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-.preview-table tbody tr:hover {
-  background: var(--surface-soft);
-}
-
-.explain-box {
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  overflow: hidden;
-}
-
-.explain-toggle {
-  width: 100%;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 6px 10px;
-  border: none;
-  background: var(--surface-soft);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text-secondary);
-}
-
-.explain-pre {
-  margin: 0;
-  padding: 9px 11px;
-  background: #f8fafc;
-  border-top: 1px solid var(--border);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: #334155;
-  overflow-x: auto;
-}
-
-.dry-skipped-box {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 10px 12px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.exec-note {
-  font-size: 11px;
-  color: var(--text-subtle);
 }
 
 .err-banner {
@@ -2904,19 +2178,12 @@ onBeforeUnmount(() => {
   color: var(--text-subtle);
 }
 
-@media (max-width: 1180px) {
-  .dry-metrics-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .guardrail-rules {
-    grid-template-columns: 1fr;
-  }
-}
-
 @media (max-width: 1080px) {
-  .sandbox-grid,
-  .bindings-grid {
+  .sandbox-grid {
     grid-template-columns: 1fr;
+  }
+  .followup-suggestions {
+    margin-left: 0;
   }
 }
 </style>

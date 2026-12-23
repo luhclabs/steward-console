@@ -14,6 +14,7 @@ import {
   dataAgentConfigResponseSchema,
   dataAgentTestResultSchema,
   ensureCustomOption,
+  hasEkbReference,
   healthCheckResponseSchema,
   ontologyDraftSchema,
   ontologyProposalBatchSchema,
@@ -2407,6 +2408,361 @@ function buildProposalsForTables(
   })
 }
 
+interface MockEkbDocument {
+  docId: string
+  title: string
+  domain: 'aml' | 'lending' | 'general'
+  category: string
+  summary: string
+  keywords: string[]
+}
+
+const MOCK_EKB_DOCUMENTS: MockEkbDocument[] = [
+  {
+    docId: 'EKB-AML-2026-04',
+    title: 'FinCEN Structuring & Near-CTR Monitoring Standard',
+    domain: 'aml',
+    category: 'Compliance Policy',
+    summary:
+      'Transactions in the USD 8,000–9,999.99 band (`amount_usd >= 8000 AND amount_usd < 10000`) are classified as near-CTR structuring candidates requiring aggregate volume monitoring.',
+    keywords: ['aml', 'structuring', 'ctr', 'fincen', 'smurfing', 'transaction', 'threshold', 'money laundering'],
+  },
+  {
+    docId: 'EKB-KYC-2026-11',
+    title: 'Enhanced Due Diligence (EDD) & High-Risk Customer Governance',
+    domain: 'aml',
+    category: 'KYC Standard',
+    summary:
+      'Customers with composite ML `risk_score >= 75` and `kyc_status = \'EDD_REQUIRED\'` require priority EDD review and quarterly board reporting.',
+    keywords: ['kyc', 'cdd', 'edd', 'pep', 'risk', 'customer', 'ubo', 'aml', 'compliance'],
+  },
+  {
+    docId: 'EKB-FIU-2026-08',
+    title: 'FIU Critical Alert Escalation & 24-Hour SLA Playbook',
+    domain: 'aml',
+    category: 'Operations Playbook',
+    summary:
+      'Open AML alerts with `alert_score >= 90` enter the Tier-1 critical escalation queue with a mandatory 24-hour investigator triage SLA.',
+    keywords: ['alert', 'fiu', 'sar', 'str', 'escalation', 'sla', 'triage', 'aml', 'case'],
+  },
+  {
+    docId: 'EKB-RISK-2026-02',
+    title: 'Basel III Delinquency Buckets & Non-Performing Loan (NPL) Policy',
+    domain: 'lending',
+    category: 'Credit Risk Policy',
+    summary:
+      'Loans 90+ days past due (`loan_status = \'DELINQUENT\' AND overdue_days >= 90`) are classified as Stage-3 NPL exposures; 30–89 DPD loans are Stage-2 early-warning exposures.',
+    keywords: ['loan', 'lending', 'delinquent', 'npl', 'basel', 'dpd', 'overdue', 'credit', 'risk', 'stage'],
+  },
+  {
+    docId: 'EKB-COLL-2026-09',
+    title: 'Collateral Valuation & Loan-to-Value (LTV) Haircut Standard',
+    domain: 'lending',
+    category: 'Risk Standard',
+    summary:
+      'Pledged collateral records (`lending.loan_collaterals`) link 1:N to loan contracts on `loan_id` to compute portfolio LTV and collateral coverage ratios.',
+    keywords: ['collateral', 'ltv', 'valuation', 'loan', 'lending', 'pledged', 'secured'],
+  },
+  {
+    docId: 'EKB-LEND-2026-05',
+    title: 'Retail & SME Underwriting Data Dictionary',
+    domain: 'lending',
+    category: 'Business Glossary',
+    summary:
+      'Canonical enterprise definitions for borrower segments (`RETAIL`, `SME`, `PRIVATE`), principal disbursement exposure, and repayment schedule tracking.',
+    keywords: ['underwriting', 'borrower', 'segment', 'sme', 'retail', 'repayment', 'principal', 'loan'],
+  },
+  {
+    docId: 'EKB-GOV-2026-01',
+    title: 'Enterprise Semantic Layer & Ontology Modeling Standard',
+    domain: 'general',
+    category: 'Data Governance',
+    summary:
+      'Enforces `snake_case` API names, verified physical column lineage on all Metrics and Business Filters, and PII-safe enum filter predicates.',
+    keywords: ['ontology', 'semantic', 'governance', 'metric', 'filter', 'kpi', 'standard', 'policy'],
+  },
+  {
+    docId: 'EKB-DATA-2026-03',
+    title: 'Cross-Domain Master Entity & Physical Lineage Policy',
+    domain: 'general',
+    category: 'Architecture Standard',
+    summary:
+      'Every semantic Object Type and Link Type must map to certified OpenMetadata warehouse tables with explicit join keys and auditable lineage.',
+    keywords: ['lineage', 'entity', 'link', 'master', 'metadata', 'schema', 'table', 'binding'],
+  },
+]
+
+function searchMockEkb(ws: OntologyWorkspaceDetail, query: string): MockEkbDocument[] {
+  const haystack = `${ws.id} ${ws.name} ${ws.description} ${ws.primaryDomainFqn ?? ''} ${query}`.toLowerCase()
+  const isAml = /aml|fincen|kyc|str|sanction|watchlist/.test(haystack)
+  const isLending = /lending|loan|borrower|collateral|repayment|credit/.test(haystack)
+  const preferredDomain: MockEkbDocument['domain'] = isAml ? 'aml' : isLending ? 'lending' : 'general'
+
+  const tokens = query
+    .toLowerCase()
+    .split(/[^a-z0-9_]+/)
+    .filter((t) => t.length >= 2 && t !== 'ekb')
+
+  const scored = MOCK_EKB_DOCUMENTS.map((doc) => {
+    let score = doc.domain === preferredDomain ? 10 : doc.domain === 'general' ? 3 : 0
+    for (const tok of tokens) {
+      if (doc.keywords.some((kw) => kw.includes(tok) || tok.includes(kw))) score += 4
+      if (doc.title.toLowerCase().includes(tok)) score += 3
+      if (doc.summary.toLowerCase().includes(tok)) score += 2
+    }
+    return { doc, score }
+  })
+
+  scored.sort((a, b) => b.score - a.score)
+  return scored.slice(0, 3).map((entry) => entry.doc)
+}
+
+function synthesizeEkbGroundedProposals(
+  ws: OntologyWorkspaceDetail,
+  query: string,
+  docs: MockEkbDocument[],
+): ProposalItem[] {
+  const existingMetricApis = new Set([
+    ...ws.draft.metrics.map((m) => m.apiName.toLowerCase()),
+    ...getPendingItems(ws.id)
+      .filter((i) => i.entityType === 'metric' && i.after)
+      .map((i) => String(i.after?.apiName ?? '').toLowerCase()),
+  ])
+  const existingFilterApis = new Set([
+    ...ws.draft.businessFilters.map((f) => f.apiName.toLowerCase()),
+    ...getPendingItems(ws.id)
+      .filter((i) => i.entityType === 'businessFilter' && i.after)
+      .map((i) => String(i.after?.apiName ?? '').toLowerCase()),
+  ])
+
+  const items: ProposalItem[] = []
+  const hasAmlTxn = ws.draft.objects.some((o) => o.id === 'obj_transaction')
+  const hasAmlCustomer = ws.draft.objects.some((o) => o.id === 'obj_customer')
+  const hasAmlAlert = ws.draft.objects.some((o) => o.id === 'obj_aml_alert')
+  const hasLoan = ws.draft.objects.some((o) => o.id === 'obj_loan')
+
+  if (hasAmlTxn || hasAmlCustomer || hasAmlAlert) {
+    if (hasAmlTxn && !existingFilterApis.has('ekb_near_ctr_structuring_txn')) {
+      const flt: BusinessFilterSpec = {
+        id: nextId('flt_ekb'),
+        apiName: 'ekb_near_ctr_structuring_txn',
+        displayName: 'Near-CTR Structuring Band ($8k-$10k)',
+        objectTypeId: 'obj_transaction',
+        description:
+          'Transactions between USD 8,000 and USD 9,999.99 flagged as near-CTR structuring candidates per EKB-AML-2026-04.',
+        whereSql: 'obj_transaction.amount_usd >= 8000 AND obj_transaction.amount_usd < 10000',
+        sourceTableFqns: ['bank_data_platform.enterprise_aml_dw.aml_ontology_objects.obj_transaction'],
+        sourceColumnFqns: [
+          'bank_data_platform.enterprise_aml_dw.aml_ontology_objects.obj_transaction.amount_usd',
+        ],
+      }
+      items.push({
+        id: nextId('prop_item'),
+        entityType: 'businessFilter',
+        changeType: 'add',
+        targetId: flt.id,
+        parentObjectId: null,
+        title: `Add Business Filter "${flt.displayName}"`,
+        rationale:
+          '[EKB-AML-2026-04] Grounded in FinCEN Structuring & Near-CTR Monitoring Standard and verified on obj_transaction.amount_usd.',
+        before: null,
+        after: flt as unknown as Record<string, unknown>,
+        status: 'pending',
+      })
+    }
+
+    if (hasAmlTxn && !existingMetricApis.has('ekb_near_ctr_structuring_volume_usd')) {
+      const met: MetricSpec = {
+        id: nextId('met_ekb'),
+        apiName: 'ekb_near_ctr_structuring_volume_usd',
+        displayName: 'Near-CTR Structuring Volume (USD)',
+        description:
+          'Total USD transaction volume falling in the $8,000–$9,999.99 structuring monitoring band (EKB-AML-2026-04).',
+        unit: 'USD',
+        granularity: 'transaction',
+        sqlExpression:
+          'SUM(CASE WHEN obj_transaction.amount_usd >= 8000 AND obj_transaction.amount_usd < 10000 THEN obj_transaction.amount_usd ELSE 0 END)',
+        objectTypeId: 'obj_transaction',
+        sourceTableFqns: ['bank_data_platform.enterprise_aml_dw.aml_ontology_objects.obj_transaction'],
+        sourceColumnFqns: [
+          'bank_data_platform.enterprise_aml_dw.aml_ontology_objects.obj_transaction.amount_usd',
+        ],
+      }
+      items.push({
+        id: nextId('prop_item'),
+        entityType: 'metric',
+        changeType: 'add',
+        targetId: met.id,
+        parentObjectId: null,
+        title: `Add Metric "${met.displayName}"`,
+        rationale:
+          '[EKB-AML-2026-04] Quantifies near-threshold structuring volume aligned with Enterprise Knowledge Base policy.',
+        before: null,
+        after: met as unknown as Record<string, unknown>,
+        status: 'pending',
+      })
+    }
+
+    if (hasAmlCustomer && !existingFilterApis.has('ekb_edd_priority_customer')) {
+      const flt: BusinessFilterSpec = {
+        id: nextId('flt_ekb'),
+        apiName: 'ekb_edd_priority_customer',
+        displayName: 'EDD Priority High-Risk Customers',
+        objectTypeId: 'obj_customer',
+        description:
+          'Customers with composite risk score >= 75 and pending EDD_REQUIRED status per EKB-KYC-2026-11.',
+        whereSql: "obj_customer.risk_score >= 75 AND obj_customer.kyc_status = 'EDD_REQUIRED'",
+        sourceTableFqns: ['bank_data_platform.enterprise_aml_dw.aml_ontology_objects.obj_customer'],
+        sourceColumnFqns: [
+          'bank_data_platform.enterprise_aml_dw.aml_ontology_objects.obj_customer.risk_score',
+          'bank_data_platform.enterprise_aml_dw.aml_ontology_objects.obj_customer.kyc_status',
+        ],
+      }
+      items.push({
+        id: nextId('prop_item'),
+        entityType: 'businessFilter',
+        changeType: 'add',
+        targetId: flt.id,
+        parentObjectId: null,
+        title: `Add Business Filter "${flt.displayName}"`,
+        rationale:
+          '[EKB-KYC-2026-11] Grounded in Enhanced Due Diligence Governance policy and bound to obj_customer.',
+        before: null,
+        after: flt as unknown as Record<string, unknown>,
+        status: 'pending',
+      })
+    } else if (hasAmlAlert && !existingFilterApis.has('ekb_critical_escalation_alert')) {
+      const flt: BusinessFilterSpec = {
+        id: nextId('flt_ekb'),
+        apiName: 'ekb_critical_escalation_alert',
+        displayName: 'Tier-1 Critical Escalation Alerts (Score >= 90)',
+        objectTypeId: 'obj_aml_alert',
+        description:
+          'Open AML alerts with composite alert_score >= 90 subject to 24-hour FIU escalation SLA per EKB-FIU-2026-08.',
+        whereSql: "obj_aml_alert.status = 'OPEN' AND obj_aml_alert.alert_score >= 90",
+        sourceTableFqns: ['bank_data_platform.enterprise_aml_dw.aml_ontology_objects.obj_aml_alert'],
+        sourceColumnFqns: [
+          'bank_data_platform.enterprise_aml_dw.aml_ontology_objects.obj_aml_alert.status',
+          'bank_data_platform.enterprise_aml_dw.aml_ontology_objects.obj_aml_alert.alert_score',
+        ],
+      }
+      items.push({
+        id: nextId('prop_item'),
+        entityType: 'businessFilter',
+        changeType: 'add',
+        targetId: flt.id,
+        parentObjectId: null,
+        title: `Add Business Filter "${flt.displayName}"`,
+        rationale:
+          '[EKB-FIU-2026-08] Enforces Tier-1 24h SLA escalation rule retrieved from EKB.',
+        before: null,
+        after: flt as unknown as Record<string, unknown>,
+        status: 'pending',
+      })
+    }
+  } else if (hasLoan) {
+    if (!existingFilterApis.has('ekb_npl_90d_loans')) {
+      const flt: BusinessFilterSpec = {
+        id: nextId('flt_ekb'),
+        apiName: 'ekb_npl_90d_loans',
+        displayName: 'Non-Performing Loans (90+ DPD · Stage 3)',
+        objectTypeId: 'obj_loan',
+        description:
+          'Stage-3 Non-Performing Loans with DELINQUENT status and >= 90 overdue days per EKB-RISK-2026-02.',
+        whereSql: "loan_status = 'DELINQUENT' AND overdue_days >= 90",
+        sourceTableFqns: ['prod_pg.core_bank.lending.loans'],
+        sourceColumnFqns: [
+          'prod_pg.core_bank.lending.loans.loan_status',
+          'prod_pg.core_bank.lending.loans.overdue_days',
+        ],
+      }
+      items.push({
+        id: nextId('prop_item'),
+        entityType: 'businessFilter',
+        changeType: 'add',
+        targetId: flt.id,
+        parentObjectId: null,
+        title: `Add Business Filter "${flt.displayName}"`,
+        rationale:
+          '[EKB-RISK-2026-02] Derived from Basel III Delinquency Buckets & NPL Policy in EKB.',
+        before: null,
+        after: flt as unknown as Record<string, unknown>,
+        status: 'pending',
+      })
+    }
+
+    if (!existingMetricApis.has('ekb_npl_exposure_usd')) {
+      const met: MetricSpec = {
+        id: nextId('met_ekb'),
+        apiName: 'ekb_npl_exposure_usd',
+        displayName: 'NPL Principal Exposure (90+ DPD)',
+        description:
+          'Total USD loan principal classified as Stage-3 Non-Performing (overdue_days >= 90) per EKB-RISK-2026-02.',
+        unit: 'USD',
+        granularity: 'loan',
+        sqlExpression: 'SUM(CASE WHEN overdue_days >= 90 THEN principal_amount ELSE 0 END)',
+        objectTypeId: 'obj_loan',
+        sourceTableFqns: ['prod_pg.core_bank.lending.loans'],
+        sourceColumnFqns: [
+          'prod_pg.core_bank.lending.loans.overdue_days',
+          'prod_pg.core_bank.lending.loans.principal_amount',
+        ],
+      }
+      items.push({
+        id: nextId('prop_item'),
+        entityType: 'metric',
+        changeType: 'add',
+        targetId: met.id,
+        parentObjectId: null,
+        title: `Add Metric "${met.displayName}"`,
+        rationale:
+          '[EKB-RISK-2026-02] Quantifies Basel III Stage-3 NPL exposure using verified lending.loans columns.',
+        before: null,
+        after: met as unknown as Record<string, unknown>,
+        status: 'pending',
+      })
+    }
+
+    if (!existingFilterApis.has('ekb_stage2_early_warning_loans')) {
+      const flt: BusinessFilterSpec = {
+        id: nextId('flt_ekb'),
+        apiName: 'ekb_stage2_early_warning_loans',
+        displayName: 'Stage-2 Early Warning Loans (30–89 DPD)',
+        objectTypeId: 'obj_loan',
+        description:
+          'Loans in the 30 to 89 days past due Stage-2 early-warning bucket per EKB-RISK-2026-02.',
+        whereSql: 'overdue_days >= 30 AND overdue_days < 90',
+        sourceTableFqns: ['prod_pg.core_bank.lending.loans'],
+        sourceColumnFqns: ['prod_pg.core_bank.lending.loans.overdue_days'],
+      }
+      items.push({
+        id: nextId('prop_item'),
+        entityType: 'businessFilter',
+        changeType: 'add',
+        targetId: flt.id,
+        parentObjectId: null,
+        title: `Add Business Filter "${flt.displayName}"`,
+        rationale:
+          '[EKB-RISK-2026-02] Captures Basel III Stage-2 early-warning delinquency segment from EKB.',
+        before: null,
+        after: flt as unknown as Record<string, unknown>,
+        status: 'pending',
+      })
+    }
+  }
+
+  if (items.length === 0) {
+    const primaryDoc = docs[0]
+    const fallback = synthesizeKpiAndFilterItems(ws, 'both', `EKB ${primaryDoc?.docId ?? ''}: ${query}`)
+    return fallback.map((item) => ({
+      ...item,
+      rationale: primaryDoc ? `[${primaryDoc.docId}] ${item.rationale}` : item.rationale,
+    }))
+  }
+
+  return items.slice(0, 3)
+}
+
 function buildModelAuditSummary(ws: OntologyWorkspaceDetail): {
   summaryText: string
   question: MultipleChoiceQuestion
@@ -3238,6 +3594,8 @@ export const mockStudioApi = {
         }
       }
 
+      const ekbRequested = hasEkbReference({ message: input.message, sources: input.sources })
+
       const userText = [
         answerLines.join('\n'),
         input.message?.trim() ?? '',
@@ -3257,6 +3615,7 @@ export const mockStudioApi = {
           questions: [],
           proposalBatchId: null,
           toolEvents: [],
+          ...(ekbRequested ? { sources: ['ekb' as const] } : {}),
         })
       }
 
@@ -3264,6 +3623,40 @@ export const mockStudioApi = {
       const runId = nextId('run')
       onEvent({ type: 'run_started', threadId: `steward-ws-${ws.id}`, runId })
       await delay(140, ctrl.signal)
+
+      const toolEvents: CopilotToolEvent[] = []
+      let ekbDocs: MockEkbDocument[] = []
+
+      if (ekbRequested) {
+        const ekbToolId = nextId('tc_ekb')
+        onEvent({ type: 'tool_start', id: ekbToolId, name: 'ekb_search' })
+        await delay(140, ctrl.signal)
+        onEvent({
+          type: 'tool_progress',
+          id: ekbToolId,
+          name: 'ekb_search',
+          summary: 'Connecting to Enterprise Knowledge Base (EKB) & running semantic search…',
+        })
+        await delay(180, ctrl.signal)
+
+        ekbDocs = searchMockEkb(ws, userText)
+        const docIds = ekbDocs.map((d) => d.docId).join(', ')
+        const ekbSummary = `Retrieved ${ekbDocs.length} EKB document(s): ${docIds}`
+        onEvent({
+          type: 'tool_result',
+          id: ekbToolId,
+          name: 'ekb_search',
+          status: 'completed',
+          summary: ekbSummary,
+        })
+        toolEvents.push({
+          id: ekbToolId,
+          kind: 'tool',
+          name: 'ekb_search',
+          status: 'completed',
+          summary: `${ekbSummary} (${ekbDocs.map((d) => d.title).join('; ')})`,
+        })
+      }
 
       const subId = nextId('sub')
       onEvent({ type: 'subagent_start', id: subId, name: 'om-catalog-explorer' })
@@ -3273,24 +3666,28 @@ export const mockStudioApi = {
         id: subId,
         name: 'om-catalog-explorer',
         status: 'completed',
-        summary: `Inspected ${ws.selectedTables.length} selected table(s) & ${ws.draft.objects.length} Draft object(s)`,
+        summary: ekbRequested
+          ? `Cross-referenced ${ekbDocs.length} EKB document(s) against ${ws.selectedTables.length} table(s) & ${ws.draft.objects.length} Draft object(s)`
+          : `Inspected ${ws.selectedTables.length} selected table(s) & ${ws.draft.objects.length} Draft object(s)`,
       })
 
       onEvent({
         type: 'reasoning_delta',
-        delta: `Checking active Workspace Draft (${ws.draft.objects.length} objects, ${ws.draft.links.length} links) and ${ws.enabledSkillsCount} enabled modeling skill(s)…`,
+        delta: ekbRequested
+          ? `Grounding modeling proposals in retrieved EKB documents (${ekbDocs.map((d) => d.docId).join(', ')}) and verifying physical column bindings against OpenMetadata…`
+          : `Checking active Workspace Draft (${ws.draft.objects.length} objects, ${ws.draft.links.length} links) and ${ws.enabledSkillsCount} enabled modeling skill(s)…`,
       })
       await delay(160, ctrl.signal)
 
-      const toolEvents: CopilotToolEvent[] = [
-        {
-          id: subId,
-          kind: 'subagent',
-          name: 'om-catalog-explorer',
-          status: 'completed',
-          summary: `Inspected ${ws.selectedTables.length} catalog table(s) & live Draft`,
-        },
-      ]
+      toolEvents.push({
+        id: subId,
+        kind: 'subagent',
+        name: 'om-catalog-explorer',
+        status: 'completed',
+        summary: ekbRequested
+          ? `Verified EKB rules against ${ws.selectedTables.length} catalog table(s) & live Draft`
+          : `Inspected ${ws.selectedTables.length} catalog table(s) & live Draft`,
+      })
 
       let activeProposal: OntologyProposalBatch | null = state.proposals.get(workspaceId) ?? null
       let emittedProposalId: string | null = null
@@ -3409,7 +3806,21 @@ export const mockStudioApi = {
         !input.triggerInitialDraft &&
         /kpi|metric|filter|criteria/i.test(msgText)
 
-      if (input.answers?.length && !answeredCluster) {
+      if (ekbRequested && !input.answers?.length && !input.triggerInitialDraft) {
+        const ekbItems = synthesizeEkbGroundedProposals(ws, userText, ekbDocs)
+        const emitted = await emitBatch(
+          ekbItems,
+          'copilot_refinement',
+          `Synthesizing ontology proposals from ${ekbDocs.length} Enterprise Knowledge Base document(s) & verifying OpenMetadata bindings…`,
+        )
+        const docCitations = ekbDocs
+          .map((d) => `• [${d.docId}] ${d.title} (${d.category}) — ${d.summary}`)
+          .join('\n')
+        replyText = formatProposalSummary(
+          emitted.items,
+          `Connected to Enterprise Knowledge Base (EKB) and retrieved ${ekbDocs.length} relevant document(s):\n\n${docCitations}\n\nBased on the retrieved EKB knowledge and your live OpenMetadata schemas, I generated ${emitted.items.length} schema-verified modeling proposal(s):`,
+        )
+      } else if (input.answers?.length && !answeredCluster) {
         // Multi-turn handler honoring single-select, multi-select, and custom free-text answers!
         const chosen = new Set(selectedOptionIds)
         const combinedItems: ProposalItem[] = []

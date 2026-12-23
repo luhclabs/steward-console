@@ -271,4 +271,32 @@ describe('Mock Studio API (standalone demo mode without backend)', () => {
     const lendingValidation = await studioApi.validatePrePublish('ws_lending')
     expect(lendingValidation.blockingErrors).toEqual([])
   })
+
+  it('connects to Enterprise Knowledge Base (EKB) via @EKB, streams ekb_search, and emits schema-verified proposals with zero drift', async () => {
+    const events: CopilotStreamEvent[] = []
+    const res = await studioApi.streamCopilotTurn(
+      'ws_aml',
+      {
+        message: 'Search structuring and EDD policies and model filters and metrics',
+        sources: ['ekb'],
+      },
+      (ev) => events.push(ev),
+    )
+
+    expect(res).not.toBeNull()
+    expect(events.some((e) => e.type === 'tool_start' && e.name === 'ekb_search')).toBe(true)
+    expect(events.some((e) => e.type === 'tool_result' && e.name === 'ekb_search')).toBe(true)
+
+    const userMsg = res!.session.messages[res!.session.messages.length - 2]
+    const assistantMsg = res!.session.messages[res!.session.messages.length - 1]
+    expect(userMsg.sources).toEqual(['ekb'])
+    expect(assistantMsg.content).toContain('Enterprise Knowledge Base (EKB)')
+    expect(assistantMsg.content).toContain('EKB-AML-2026-04')
+    expect(assistantMsg.toolEvents.some((ev) => ev.name === 'ekb_search')).toBe(true)
+    expect((res!.proposal?.items ?? []).length).toBeGreaterThanOrEqual(2)
+
+    await studioApi.resolveAllProposals('ws_aml', 'accept')
+    const amlDrift = await studioApi.getWorkspaceDrift('ws_aml')
+    expect(amlDrift.totalErrors).toBe(0)
+  })
 })

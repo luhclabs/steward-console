@@ -2,8 +2,10 @@ import crypto from 'node:crypto'
 import {
   CUSTOM_OPTION_ID,
   CUSTOM_OPTION_LABEL,
+  EKB_MENTION_SOURCE,
   copilotSessionSchema,
   ensureCustomOption,
+  hasEkbReference,
   multipleChoiceQuestionSchema,
   type CatalogTableDetail,
   type CopilotAnswerInput,
@@ -536,6 +538,8 @@ export class CopilotService {
       }
       const userText = userContentParts.join('\n')
 
+      const ekbRequested = hasEkbReference({ message: userText, sources: input.sources })
+
       if (userText) {
         session.messages.push({
           id: `msg_${crypto.randomUUID().slice(0, 8)}`,
@@ -545,18 +549,29 @@ export class CopilotService {
           questions: [],
           proposalBatchId: null,
           toolEvents: [],
+          ...(ekbRequested ? { sources: ['ekb' as const] } : {}),
         })
       }
 
       const threadId = `steward-ws-${workspaceId}`
       const skillsContext = buildWorkspaceSkillsContext(workspace.name, workspace.skills)
+      const runContext = ekbRequested
+        ? [
+            ...skillsContext,
+            {
+              description: `Connected External Knowledge Source: ${EKB_MENTION_SOURCE.label} (${EKB_MENTION_SOURCE.name})`,
+              value:
+                'The user explicitly connected @EKB (Enterprise Knowledge Base). Search the Enterprise Knowledge Base first to retrieve authoritative enterprise policies, domain glossaries, thresholds, and calculation definitions, cite the retrieved EKB documents in your answer, and ground all proposed Ontology Objects, Properties, Links, Metrics, and Business Filters in both the EKB findings and verified OpenMetadata schemas.',
+            },
+          ]
+        : skillsContext
       let runResult
 
       if (Object.keys(hitlResumeAnswers).length > 0) {
         runResult = await this.dataAgent.runAgentStream({
           threadId,
           answers: hitlResumeAnswers,
-          context: skillsContext,
+          context: runContext,
           onEvent,
           signal: runController.signal,
         })
@@ -578,6 +593,13 @@ export class CopilotService {
         }
 
         const skillsPrompt = formatWorkspaceSkillsPromptSection(workspace.skills)
+        const ekbDirective = ekbRequested
+          ? [
+              '[KNOWLEDGE_SOURCE: EKB (Enterprise Knowledge Base)]',
+              'The user explicitly referenced @EKB. FIRST connect to and search the Enterprise Knowledge Base for domain policies, business definitions, regulatory thresholds, and KPI formulas relevant to this request.',
+              'Cite the retrieved EKB document titles/IDs in your response and ground every proposed Object Type, Property, Link Type, Metric, and Business Filter in the retrieved EKB data verified against OpenMetadata schemas.',
+            ].join('\n')
+          : ''
 
         const promptMessage = [
           '[MODE: COPILOT_TURN]',
@@ -585,6 +607,7 @@ export class CopilotService {
           'Call `steward-console__ask_modeling_questions` when modeling intent is ambiguous, and `steward-console__emit_modeling_proposal` whenever proposing draft changes.',
           '',
           `Workspace: ${workspace.name}${workspace.description ? ` — ${workspace.description}` : ''}`,
+          ekbDirective ? `\n${ekbDirective}\n` : '',
           skillsPrompt ? `\n${skillsPrompt}\n` : '',
           'Latest Saved Workspace Draft Snapshot (includes latest manual canvas/table edits):',
           JSON.stringify(workspace.draft),
@@ -602,7 +625,7 @@ export class CopilotService {
         runResult = await this.dataAgent.runAgentStream({
           threadId,
           message: promptMessage,
-          context: skillsContext,
+          context: runContext,
           onEvent,
           signal: runController.signal,
         })

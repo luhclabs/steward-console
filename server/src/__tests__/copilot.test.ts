@@ -632,4 +632,91 @@ describe('AI Modeling Copilot via DataAgent: SSE streaming, multiple-choice card
     await app.close()
     await db.close()
   })
+
+  it('persists @EKB source on user message and injects Enterprise Knowledge Base search & modeling directives into DataAgent prompt and context', async () => {
+    const omState = createDefaultMockOmState()
+    const capturedRequests: Array<{
+      prompt: string
+      context: Array<{ description: string; value: string }>
+    }> = []
+
+    const mockDataAgentFetch = createMockDataAgentFetch({
+      onRun(req) {
+        capturedRequests.push({
+          prompt: req.messages.map((m) => m.content).join('\n'),
+          context: req.context ?? [],
+        })
+        return [
+          { type: 'RUN_STARTED', threadId: req.threadId, runId: req.runId },
+          {
+            type: 'TOOL_CALL_START',
+            toolCallId: 'tc_ekb_1',
+            toolCallName: 'ekb_search',
+          },
+          {
+            type: 'TOOL_CALL_RESULT',
+            toolCallId: 'tc_ekb_1',
+            content: JSON.stringify({
+              documents: ['EKB-RISK-2026-02: Basel III NPL Policy'],
+            }),
+          },
+          { type: 'TEXT_MESSAGE_CONTENT', delta: 'Retrieved EKB policy and modeled NPL filter.' },
+          {
+            type: 'RUN_FINISHED',
+            threadId: req.threadId,
+            runId: req.runId,
+            metadata: { status: 'completed', durationMs: 18 },
+          },
+        ]
+      },
+    })
+
+    const db = await createDatabase({ databaseUrl: null, sqlitePath: ':memory:' })
+    const app = await buildApp({
+      db,
+      openMetadataFetch: createMockOpenMetadataFetch(omState),
+      dataAgentFetch: mockDataAgentFetch,
+    })
+
+    await app.inject({
+      method: 'PUT',
+      url: '/api/openmetadata/config',
+      payload: { baseUrl: 'https://om.internal.example.com', botToken: omState.validAdminToken },
+    })
+    await app.inject({
+      method: 'PUT',
+      url: '/api/dataagent/config',
+      payload: { baseUrl: 'http://127.0.0.1:8790' },
+    })
+
+    const ws = ontologyWorkspaceDetailSchema.parse(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/workspaces',
+          payload: { name: 'EKB Grounded Workspace' },
+        })
+      ).json(),
+    )
+
+    const turnRes = await app.inject({
+      method: 'POST',
+      url: `/api/workspaces/${ws.id}/copilot/turns`,
+      payload: {
+        message: 'Search NPL delinquency thresholds and create business filters',
+        sources: ['ekb'],
+      },
+    })
+    expect(turnRes.statusCode).toBe(200)
+    const parsed = copilotTurnResponseSchema.parse(turnRes.json())
+    expect(parsed.session.messages[0].sources).toEqual(['ekb'])
+    expect(capturedRequests).toHaveLength(1)
+    expect(capturedRequests[0].prompt).toContain('[KNOWLEDGE_SOURCE: EKB (Enterprise Knowledge Base)]')
+    expect(
+      capturedRequests[0].context.some((c) => c.description.includes('EKB (Enterprise Knowledge Base)')),
+    ).toBe(true)
+
+    await app.close()
+    await db.close()
+  })
 })

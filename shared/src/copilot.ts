@@ -4,6 +4,25 @@ import { ontologyProposalBatchSchema } from './proposals.js'
 export const CUSTOM_OPTION_ID = '__custom__'
 export const CUSTOM_OPTION_LABEL = 'Other: Custom specification'
 
+export const copilotContextSourceSchema = z.enum(['ekb'])
+export type CopilotContextSource = z.infer<typeof copilotContextSourceSchema>
+
+export const EKB_MENTION_SOURCE = {
+  id: 'ekb' as const,
+  label: 'EKB',
+  name: 'Enterprise Knowledge Base',
+  description: 'Search enterprise docs, policies & domain definitions to ground ontology modeling',
+}
+
+export function hasEkbReference(input: {
+  message?: string
+  sources?: readonly CopilotContextSource[]
+}): boolean {
+  if (input.sources?.includes('ekb')) return true
+  if (!input.message) return false
+  return /(?:^|[\s(])@ekb\b/i.test(input.message)
+}
+
 export const questionOptionSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
@@ -53,6 +72,7 @@ export const copilotMessageSchema = z.object({
   questions: z.array(multipleChoiceQuestionSchema).default([]),
   proposalBatchId: z.string().nullable().default(null),
   toolEvents: z.array(copilotToolEventSchema).default([]),
+  sources: z.array(copilotContextSourceSchema).optional(),
 })
 export type CopilotMessage = z.infer<typeof copilotMessageSchema>
 
@@ -75,6 +95,7 @@ export const copilotTurnInputSchema = z.object({
   message: z.string().optional(),
   answers: z.array(copilotAnswerInputSchema).optional(),
   triggerInitialDraft: z.boolean().optional(),
+  sources: z.array(copilotContextSourceSchema).optional(),
 })
 export type CopilotTurnInput = z.infer<typeof copilotTurnInputSchema>
 

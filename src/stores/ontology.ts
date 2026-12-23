@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type {
-  BusinessFilterSpec,
+import {
+  hasEkbReference,
+  type BusinessFilterSpec,
   CopilotSession,
   CopilotToolEvent,
   CopilotTurnInput,
@@ -293,7 +294,9 @@ export const useOntologyStore = defineStore('ontology', () => {
     copilotLoading.value = true
     copilotStreamText.value = ''
     copilotReasoningText.value = ''
-    copilotStatusHint.value = 'Connecting to DataAgent…'
+    copilotStatusHint.value = hasEkbReference(input)
+      ? 'Connecting to Enterprise Knowledge Base (EKB) & DataAgent…'
+      : 'Connecting to DataAgent…'
     copilotLiveSteps.value = []
     saveError.value = null
     copilotAbortController = new AbortController()

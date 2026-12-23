@@ -167,6 +167,35 @@ describe('Agents Evaluation Workbench — Sessions & 7-Stage NL2SQL Workflow', (
     await flushPromises()
     expect(wrapper.find('.preview-table').exists()).toBe(false)
 
+    // Multi-turn UX: Turn 1 renders as a conversation turn with user bubble, assistant reply,
+    // follow-up suggestions, and follow-up mode on the bottom composer
+    expect(wrapper.findAll('.conv-turn')).toHaveLength(1)
+    expect(wrapper.find('.user-bubble').text()).toContain('Turn 1')
+    expect(wrapper.find('.assistant-summary').text().length).toBeGreaterThan(10)
+    expect(wrapper.find('.composer-context-hint').text()).toContain('Turn 2')
+    const followUpChips = wrapper.findAll('.followup-chip')
+    expect(followUpChips.length).toBeGreaterThan(0)
+
+    // Clicking a follow-up suggestion appends Turn 2 while keeping Turn 1 visible in the thread
+    await followUpChips[0].trigger('click')
+    await new Promise((r) => setTimeout(r, 2600))
+    await flushPromises()
+
+    const turns = wrapper.findAll('.conv-turn')
+    expect(turns).toHaveLength(2)
+    expect(turns[0].find('.user-bubble').text()).toContain('Turn 1')
+    expect(turns[1].find('.user-bubble').text()).toContain('Turn 2')
+    expect(turns[1].find('.followup-pill').exists()).toBe(true)
+    expect(turns[1].find('.turn-context-banner').exists()).toBe(true)
+
+    // Earlier Turn 1 workflow auto-collapses while Turn 2 is expanded; user can re-expand Turn 1 inline
+    expect(turns[0].find('.trace-stages').exists()).toBe(false)
+    expect(turns[1].find('.trace-stages').exists()).toBe(true)
+    await turns[0].find('.workflow-toggle-btn').trigger('click')
+    await flushPromises()
+    expect(turns[0].find('.trace-stages').exists()).toBe(true)
+    expect(turns[1].find('.trace-stages').exists()).toBe(true)
+
     wrapper.unmount()
-  })
+  }, 15000)
 })

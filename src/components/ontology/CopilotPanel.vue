@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
   AlertCircle,
+  AtSign,
   BarChart3,
   BookOpen,
   Bot,
+  Check,
   CheckCheck,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Cpu,
+  Database,
   GitBranch,
   Layers,
   Link2,
@@ -20,12 +23,17 @@ import {
   Square,
   User,
   Wrench,
+  X,
 } from 'lucide-vue-next'
 import {
   CUSTOM_OPTION_ID,
-  type CopilotAnswerInput,
+  EKB_MENTION_SOURCE,
+  hasEkbReference,
+  type CopilotContextSource,
+  type CopilotMessage,
   type CopilotSession,
   type CopilotToolEvent,
+  type CopilotTurnInput,
   type MultipleChoiceQuestion,
   type OntologyProposalBatch,
   type WorkspaceSkill,
@@ -58,7 +66,7 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
-  sendTurn: [payload: { message?: string; answers?: CopilotAnswerInput[]; triggerInitialDraft?: boolean }]
+  sendTurn: [payload: CopilotTurnInput]
   cancelTurn: []
   openSkills: []
   acceptAllProposals: []
@@ -67,10 +75,159 @@ const emit = defineEmits<{
 const enabledSkills = computed(() => props.skills.filter((s) => s.enabled))
 
 const feedEl = ref<HTMLElement | null>(null)
+const composerInputEl = ref<HTMLInputElement | null>(null)
 const messageInput = ref('')
+const selectedSources = ref<CopilotContextSource[]>([])
 const selections = reactive<Record<string, string[]>>({})
 const customTexts = reactive<Record<string, string>>({})
 const expandedToolTrace = reactive<Record<string, boolean>>({})
+
+interface MentionTrigger {
+  start: number
+  end: number
+  query: string
+}
+
+interface MentionOption {
+  id: CopilotContextSource
+  label: string
+  name: string
+  description: string
+  keywords: string[]
+}
+
+const MENTION_OPTIONS: MentionOption[] = [
+  {
+    ...EKB_MENTION_SOURCE,
+    keywords: ['ekb', 'kb', 'enterprise', 'knowledge', 'base', 'docs', 'policy', '企业知识库', '知识库'],
+  },
+]
+
+const mention = ref<MentionTrigger | null>(null)
+const activeMentionIndex = ref(0)
+let blurCloseTimer: number | undefined
+
+const filteredMentionOptions = computed(() => {
+  const state = mention.value
+  if (!state) return []
+  const q = state.query.trim().toLowerCase()
+  if (!q) return MENTION_OPTIONS
+  return MENTION_OPTIONS.filter(
+    (opt) =>
+      opt.label.toLowerCase().includes(q) ||
+      opt.name.toLowerCase().includes(q) ||
+      opt.description.toLowerCase().includes(q) ||
+      opt.keywords.some((kw) => kw.includes(q)),
+  )
+})
+
+const hasEkbSelected = computed(() => selectedSources.value.includes('ekb'))
+const canSubmitMessage = computed(
+  () => !props.loading && (messageInput.value.trim().length > 0 || selectedSources.value.length > 0),
+)
+
+function hasMessageEkb(msg: CopilotMessage): boolean {
+  return hasEkbReference({ message: msg.content, sources: msg.sources })
+}
+
+function syncMentionFromInput(): void {
+  const input = composerInputEl.value
+  const val = messageInput.value
+  const caret = input?.selectionStart ?? val.length
+  const before = val.slice(0, caret)
+  const atIndex = before.lastIndexOf('@')
+  if (atIndex === -1) {
+    mention.value = null
+    return
+  }
+  const charBefore = atIndex > 0 ? before[atIndex - 1] : ''
+  if (charBefore && !/\s/.test(charBefore)) {
+    mention.value = null
+    return
+  }
+  const query = before.slice(atIndex + 1)
+  if (/\s/.test(query)) {
+    mention.value = null
+    return
+  }
+  mention.value = { start: atIndex, end: caret, query }
+  activeMentionIndex.value = 0
+}
+
+function selectMentionOption(option: MentionOption): void {
+  const state = mention.value
+  if (state) {
+    const before = messageInput.value.slice(0, state.start)
+    const after = messageInput.value.slice(state.end)
+    const needsSpace = before.length > 0 && !before.endsWith(' ') && after.length > 0 && !after.startsWith(' ')
+    const nextValue = `${before}${needsSpace ? ' ' : ''}${after}`.replace(/^\s+/, '')
+    messageInput.value = nextValue
+  }
+  if (!selectedSources.value.includes(option.id)) {
+    selectedSources.value = [...selectedSources.value, option.id]
+  }
+  mention.value = null
+  activeMentionIndex.value = 0
+  void nextTick(() => {
+    const input = composerInputEl.value
+    if (!input) return
+    input.focus()
+    const pos = state ? Math.min(state.start, messageInput.value.length) : messageInput.value.length
+    input.setSelectionRange(pos, pos)
+  })
+}
+
+function removeSource(sourceId: CopilotContextSource): void {
+  selectedSources.value = selectedSources.value.filter((s) => s !== sourceId)
+  composerInputEl.value?.focus()
+}
+
+function handleComposerBlur(): void {
+  if (blurCloseTimer) window.clearTimeout(blurCloseTimer)
+  blurCloseTimer = window.setTimeout(() => {
+    mention.value = null
+  }, 120)
+}
+
+function handleComposerKeydown(event: KeyboardEvent): void {
+  if (mention.value) {
+    const count = filteredMentionOptions.value.length
+    if (event.key === 'ArrowDown' && count > 0) {
+      event.preventDefault()
+      activeMentionIndex.value = (activeMentionIndex.value + 1) % count
+      return
+    }
+    if (event.key === 'ArrowUp' && count > 0) {
+      event.preventDefault()
+      activeMentionIndex.value = (activeMentionIndex.value - 1 + count) % count
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      mention.value = null
+      return
+    }
+    if ((event.key === 'Enter' || event.key === 'Tab') && !event.isComposing && count > 0) {
+      event.preventDefault()
+      const picked = filteredMentionOptions.value[activeMentionIndex.value]
+      if (picked) selectMentionOption(picked)
+      return
+    }
+  }
+
+  if (
+    event.key === 'Backspace' &&
+    selectedSources.value.length > 0 &&
+    (composerInputEl.value?.selectionStart ?? messageInput.value.length) === 0 &&
+    (composerInputEl.value?.selectionEnd ?? messageInput.value.length) === 0
+  ) {
+    selectedSources.value = selectedSources.value.slice(0, -1)
+  }
+}
+
+onBeforeUnmount(() => {
+  if (blurCloseTimer) window.clearTimeout(blurCloseTimer)
+})
 
 interface QuickAction {
   id: string
@@ -217,10 +374,25 @@ function submitQuestion(q: MultipleChoiceQuestion): void {
 }
 
 function submitMessage(): void {
+  if (props.loading) return
   const text = messageInput.value.trim()
-  if (!text || props.loading) return
+  const sources: CopilotContextSource[] = [...selectedSources.value]
+  if (hasEkbReference({ message: text }) && !sources.includes('ekb')) {
+    sources.push('ekb')
+  }
+  if (!text && sources.length === 0) return
+
+  const finalMessage =
+    text ||
+    'Search Enterprise Knowledge Base (EKB) for relevant domain policies, definitions, and modeling rules, then propose ontology updates.'
+
   messageInput.value = ''
-  emit('sendTurn', { message: text })
+  selectedSources.value = []
+  mention.value = null
+  emit('sendTurn', {
+    message: finalMessage,
+    ...(sources.length > 0 ? { sources } : {}),
+  })
 }
 </script>
 
@@ -298,6 +470,14 @@ function submitMessage(): void {
         <div class="msg-head">
           <component :is="msg.role === 'user' ? User : Bot" :size="12" />
           <span>{{ msg.role === 'user' ? 'You' : 'Modeling Chat' }}</span>
+          <span
+            v-if="msg.role === 'user' && hasMessageEkb(msg)"
+            class="msg-source-badge"
+            :title="EKB_MENTION_SOURCE.description"
+          >
+            <Database :size="10" />
+            @EKB
+          </span>
         </div>
         <p class="msg-body">{{ msg.content }}</p>
 
@@ -477,25 +657,109 @@ function submitMessage(): void {
       </button>
     </div>
 
-    <form class="copilot-composer" @submit.prevent="submitMessage">
-      <input
-        v-model="messageInput"
-        placeholder="Instruct Modeling Chat (e.g., discover missing Links / split Loan)…"
-        :disabled="loading"
-      />
-      <button
-        v-if="loading"
-        type="button"
-        class="stop-btn"
-        title="Stop DataAgent run"
-        @click="emit('cancelTurn')"
+    <div class="copilot-composer-wrap">
+      <!-- @ Mention Popover (Enterprise Knowledge Base) -->
+      <div
+        v-if="mention"
+        class="mention-popover"
+        role="listbox"
+        aria-label="Knowledge sources"
+        @mousedown.prevent
       >
-        <Square :size="12" />
-      </button>
-      <button v-else type="submit" class="send-btn" :disabled="!messageInput.trim()">
-        <Send :size="14" />
-      </button>
-    </form>
+        <div class="mention-popover__head">
+          <span class="mention-popover__title">
+            <AtSign :size="11" />
+            Connect Knowledge Source
+          </span>
+          <span class="mention-popover__hint">Enter select · Esc close</span>
+        </div>
+
+        <div v-if="filteredMentionOptions.length === 0" class="mention-popover__empty">
+          No knowledge sources match “{{ mention.query }}”.
+        </div>
+
+        <div v-else class="mention-popover__list">
+          <button
+            v-for="(opt, idx) in filteredMentionOptions"
+            :key="opt.id"
+            type="button"
+            role="option"
+            class="mention-option"
+            :class="{ 'is-active': idx === activeMentionIndex }"
+            :aria-selected="idx === activeMentionIndex"
+            @mouseenter="activeMentionIndex = idx"
+            @mousedown.prevent="selectMentionOption(opt)"
+          >
+            <span class="mention-option__icon" aria-hidden="true">
+              <Database :size="14" />
+            </span>
+            <span class="mention-option__body">
+              <span class="mention-option__top">
+                <strong class="mention-option__label">{{ opt.label }}</strong>
+                <span class="mention-option__badge">{{ opt.name }}</span>
+                <span v-if="selectedSources.includes(opt.id)" class="mention-option__connected">
+                  <Check :size="10" />
+                  Connected
+                </span>
+              </span>
+              <span class="mention-option__desc">{{ opt.description }}</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Attached Knowledge Source Chips -->
+      <div v-if="selectedSources.length > 0" class="composer-sources" aria-label="Attached knowledge sources">
+        <span
+          v-if="hasEkbSelected"
+          class="source-chip source-chip--ekb"
+          :title="EKB_MENTION_SOURCE.description"
+        >
+          <Database :size="11" />
+          <strong>@EKB</strong>
+          <span class="source-chip__meta">Enterprise Knowledge Base</span>
+          <button
+            type="button"
+            class="source-chip__remove"
+            aria-label="Remove EKB knowledge source"
+            @click="removeSource('ekb')"
+          >
+            <X :size="11" />
+          </button>
+        </span>
+      </div>
+
+      <form class="copilot-composer" @submit.prevent="submitMessage">
+        <input
+          ref="composerInputEl"
+          v-model="messageInput"
+          :placeholder="
+            hasEkbSelected
+              ? 'Describe what to search in EKB & model…'
+              : 'Instruct Modeling Chat (type @ for EKB)…'
+          "
+          :disabled="loading"
+          :aria-expanded="Boolean(mention)"
+          aria-autocomplete="list"
+          @input="syncMentionFromInput"
+          @click="syncMentionFromInput"
+          @keydown="handleComposerKeydown"
+          @blur="handleComposerBlur"
+        />
+        <button
+          v-if="loading"
+          type="button"
+          class="stop-btn"
+          title="Stop DataAgent run"
+          @click="emit('cancelTurn')"
+        >
+          <Square :size="12" />
+        </button>
+        <button v-else type="submit" class="send-btn" :disabled="!canSubmitMessage">
+          <Send :size="14" />
+        </button>
+      </form>
+    </div>
   </aside>
 </template>
 
@@ -823,11 +1087,213 @@ function submitMessage(): void {
   color: var(--text-muted);
 }
 
+.copilot-composer-wrap {
+  position: relative;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.mention-popover {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow:
+    0 14px 32px -12px rgba(15, 23, 42, 0.24),
+    0 2px 6px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+}
+
+.mention-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-soft);
+  font-size: 10px;
+}
+
+.mention-popover__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+}
+
+.mention-popover__hint {
+  color: var(--text-muted);
+}
+
+.mention-popover__empty {
+  padding: 12px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.mention-popover__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+}
+
+.mention-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.mention-option.is-active,
+.mention-option:hover {
+  background: #f5f7ff;
+  border-color: #c7d2fe;
+}
+
+.mention-option__icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: #ecfdf5;
+  color: #059669;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.mention-option__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mention-option__top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.mention-option__label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.mention-option__badge {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.mention-option__connected {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--success);
+}
+
+.mention-option__desc {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.composer-sources {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 10px 0;
+}
+
+.source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 5px 2px 7px;
+  border-radius: 7px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.source-chip--ekb {
+  border: 1px solid #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.source-chip__meta {
+  font-size: 10px;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-chip__remove {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: currentColor;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.source-chip__remove:hover {
+  opacity: 1;
+  background: rgba(4, 120, 87, 0.12);
+}
+
+.msg-source-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid #a7f3d0;
+  border-radius: var(--radius-pill);
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
 .copilot-composer {
   display: flex;
   gap: 6px;
   padding: 8px 10px;
-  border-top: 1px solid var(--border);
   background: var(--surface);
 }
 
