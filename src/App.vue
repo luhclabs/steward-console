@@ -1,17 +1,25 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onBeforeUnmount, onMounted } from 'vue'
 import { RotateCw } from 'lucide-vue-next'
 import TopBar from '@/components/TopBar.vue'
 import SideNav from '@/components/SideNav.vue'
 import { useConsoleStore } from '@/stores/console'
+import { useHealthStore } from '@/stores/health'
 
 const store = useConsoleStore()
+const healthStore = useHealthStore()
 
 onMounted(() => {
+  healthStore.startPolling()
   void store.init()
 })
 
+onBeforeUnmount(() => {
+  healthStore.stopPolling()
+})
+
 function retryInit() {
+  void healthStore.checkHealth()
   void store.init()
 }
 </script>
