@@ -5,7 +5,7 @@ import { CUSTOM_OPTION_ID, CUSTOM_OPTION_LABEL, ensureCustomOption } from '@shar
 import CopilotPanel from '@/components/ontology/CopilotPanel.vue'
 
 describe('CopilotPanel Multiple-Choice Question Card', () => {
-  it('renders custom free-text input when 其他：自定义描述 is chosen and submits answer', async () => {
+  it('renders custom free-text input when Other: Custom specification is chosen and submits answer', async () => {
     const q = ensureCustomOption({
       id: 'q1',
       prompt: 'Choose join key for Loan -> Customer',
@@ -43,7 +43,7 @@ describe('CopilotPanel Multiple-Choice Question Card', () => {
     expect(wrapper.text()).toContain(CUSTOM_OPTION_LABEL)
     expect(wrapper.find('.mc-custom-input').exists()).toBe(false)
 
-    // Pick final option (其他：自定义描述)
+    // Pick final option (Other: Custom specification)
     const inputs = wrapper.findAll('.mc-opt input')
     await inputs[inputs.length - 1].trigger('change')
 
@@ -99,5 +99,78 @@ describe('CopilotPanel Multiple-Choice Question Card', () => {
 
     await wrapper.find('.stop-btn').trigger('click')
     expect(wrapper.emitted('cancelTurn')).toHaveLength(1)
+  })
+
+  it('renders quick-action chips, expandable tool traces, and inline pending proposal actions', async () => {
+    const wrapper = mount(CopilotPanel, {
+      props: {
+        loading: false,
+        selectedTableCount: 4,
+        draftObjectCount: 2,
+        draftLinkCount: 1,
+        pendingProposal: {
+          id: 'batch_1',
+          workspaceId: 'ws_1',
+          source: 'copilot_refinement',
+          summary: 'Proposed links',
+          createdAt: '2026-12-23T00:00:00Z',
+          items: [
+            {
+              id: 'item_1',
+              entityType: 'link',
+              changeType: 'add',
+              targetId: 'lnk_1',
+              parentObjectId: null,
+              title: 'Add Link Loan -> Collateral',
+              rationale: 'FK join',
+              before: null,
+              after: {},
+              status: 'pending',
+            },
+          ],
+        },
+        session: {
+          workspaceId: 'ws_1',
+          clusters: [],
+          updatedAt: '2026-12-23T00:00:00Z',
+          messages: [
+            {
+              id: 'm1',
+              role: 'assistant',
+              content: 'Discovered 1 link.',
+              createdAt: '2026-12-23T00:00:00Z',
+              questions: [],
+              proposalBatchId: 'batch_1',
+              toolEvents: [
+                {
+                  id: 'te_1',
+                  kind: 'tool',
+                  name: 'discover_fk_and_bridge_links',
+                  status: 'completed',
+                  summary: 'Matched 1 verified FK link',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    })
+
+    // Expandable tool trace shows summary on toggle
+    expect(wrapper.find('.trace-detail-list').exists()).toBe(false)
+    await wrapper.find('.trace-toggle-btn').trigger('click')
+    expect(wrapper.find('.trace-detail-list').text()).toContain('Matched 1 verified FK link')
+
+    // Inline pending proposal banner displays Link count and emits acceptAllProposals
+    expect(wrapper.find('.proposal-pill-bar').text()).toContain('1 Links')
+    await wrapper.find('.proposal-pill-bar__btn').trigger('click')
+    expect(wrapper.emitted('acceptAllProposals')).toHaveLength(1)
+
+    // Quick action chip emits sendTurn
+    const linkChip = wrapper.findAll('.quick-chip').find((b) => b.text().includes('Discover Missing Links'))
+    expect(linkChip).toBeDefined()
+    await linkChip!.trigger('click')
+    const sent = wrapper.emitted('sendTurn')?.[0]?.[0] as { message?: string }
+    expect(sent.message).toContain('Link')
   })
 })

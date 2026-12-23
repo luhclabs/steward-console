@@ -3,16 +3,21 @@ import { computed, ref, watch } from 'vue'
 import {
   AlertCircle,
   Boxes,
+  Database,
   Filter,
   Gauge,
   KeyRound,
+  Layers,
   Link2,
+  Network,
   Pencil,
   Plus,
   Save,
+  Table2,
   Trash2,
   X,
 } from 'lucide-vue-next'
+import BindingEditorPanel from '@/components/ontology/BindingEditorPanel.vue'
 import type {
   BusinessFilterSpec,
   LinkCardinality,
@@ -22,16 +27,44 @@ import type {
   ObjectTypeSpec,
   OntologyDraft,
   PropertySpec,
+  SchemaDriftReport,
 } from '@shared'
 
-const props = defineProps<{
-  draft: OntologyDraft
-  selectedObjectId: string | null
-  selectedLinkId: string | null
-  saving?: boolean
-}>()
+export type EditorSection = 'models' | 'bindings'
+
+const props = withDefaults(
+  defineProps<{
+    draft: OntologyDraft
+    selectedObjectId: string | null
+    selectedLinkId: string | null
+    saving?: boolean
+    closable?: boolean
+    showViewToggle?: boolean
+    viewMode?: 'canvas' | 'table'
+    section?: EditorSection
+    selectedTables?: string[]
+    driftReport?: SchemaDriftReport | null
+    driftLoading?: boolean
+  }>(),
+  {
+    saving: false,
+    closable: false,
+    showViewToggle: false,
+    viewMode: 'table',
+    section: 'models',
+    selectedTables: () => [],
+    driftReport: null,
+    driftLoading: false,
+  },
+)
 
 const emit = defineEmits<{
+  close: []
+  switchView: [mode: 'canvas' | 'table']
+  'update:section': [section: EditorSection]
+  openCatalogPicker: []
+  checkDrift: []
+  saveDraft: [draft: OntologyDraft]
   selectObject: [objectId: string]
   selectLink: [linkId: string]
   upsertObject: [obj: ObjectTypeSpec]
@@ -46,8 +79,22 @@ const emit = defineEmits<{
   deleteFilter: [filterId: string]
 }>()
 
+const activeSection = ref<EditorSection>(props.section)
+
+watch(
+  () => props.section,
+  (next) => {
+    activeSection.value = next
+  },
+)
+
+function selectSection(next: EditorSection): void {
+  activeSection.value = next
+  emit('update:section', next)
+}
+
 type EditorTab = 'objects' | 'links' | 'metrics'
-const activeTab = ref<EditorTab>('objects')
+const activeTab = ref<EditorTab>(props.selectedLinkId ? 'links' : 'objects')
 
 const selectedObject = computed(
   () => props.draft.objects.find((o) => o.id === props.selectedObjectId) ?? props.draft.objects[0] ?? null,
@@ -55,6 +102,28 @@ const selectedObject = computed(
 
 function objectNameById(id: string): string {
   return props.draft.objects.find((o) => o.id === id)?.displayName ?? id
+}
+
+function isObjectBound(obj: ObjectTypeSpec): boolean {
+  return Boolean(obj.binding?.primaryTableFqn?.trim())
+}
+
+function isLinkBound(link: LinkTypeSpec): boolean {
+  const b = link.binding
+  if (!b) return false
+  const hasFk =
+    b.mode === 'foreign_key' &&
+    b.joinColumns.some((jc) => jc.sourceColumn.trim() && jc.targetColumn.trim())
+  const hasBridge =
+    b.mode === 'bridge_table' &&
+    Boolean(
+      b.bridgeTableFqn.trim() &&
+        b.sourceKeyColumn.trim() &&
+        b.bridgeSourceColumn.trim() &&
+        b.bridgeTargetColumn.trim() &&
+        b.targetKeyColumn.trim(),
+    )
+  return hasFk || hasBridge
 }
 
 function uid(prefix: string): string {
@@ -381,6 +450,13 @@ watch(
   },
 )
 
+watch(
+  () => props.selectedObjectId,
+  (id) => {
+    if (id && !props.selectedLinkId) activeTab.value = 'objects'
+  },
+)
+
 defineExpose({
   openNewObjectForm,
   openNewLinkForm,
@@ -389,46 +465,120 @@ defineExpose({
 
 <template>
   <section class="structured-panel panel" aria-label="Structured ontology editors">
-    <div class="editor-tabs" role="tablist">
+    <!-- Level 1: Canvas | Tables view switch -->
+    <div v-if="showViewToggle" class="view-switch-bar">
+      <div
+        class="panel-view-switch"
+        role="group"
+        aria-label="Canvas and Tables view switch"
+      >
+        <button
+          type="button"
+          class="view-switch-btn"
+          :class="{ 'is-active': viewMode === 'canvas' }"
+          :aria-pressed="viewMode === 'canvas'"
+          @click="emit('switchView', 'canvas')"
+        >
+          <Network :size="13" />
+          Canvas
+        </button>
+        <span class="view-switch-sep" aria-hidden="true">|</span>
+        <button
+          type="button"
+          class="view-switch-btn"
+          :class="{ 'is-active': viewMode === 'table' }"
+          :aria-pressed="viewMode === 'table'"
+          @click="emit('switchView', 'table')"
+        >
+          <Table2 :size="13" />
+          Tables
+        </button>
+      </div>
+    </div>
+
+    <!-- Level 2: Models vs Bindings -->
+    <div class="section-tabs" role="tablist" aria-label="Editor sections">
       <button
         type="button"
         role="tab"
-        class="editor-tab"
-        :class="{ 'is-active': activeTab === 'objects' }"
-        :aria-selected="activeTab === 'objects'"
-        @click="activeTab = 'objects'"
+        class="section-tab"
+        :class="{ 'is-active': activeSection === 'models' }"
+        :aria-selected="activeSection === 'models'"
+        @click="selectSection('models')"
       >
-        <Boxes :size="14" />
-        Objects &amp; Properties
-        <span class="tab-count">{{ draft.objects.length }}</span>
+        <Layers :size="14" />
+        Models
       </button>
       <button
         type="button"
         role="tab"
-        class="editor-tab"
-        :class="{ 'is-active': activeTab === 'links' }"
-        :aria-selected="activeTab === 'links'"
-        @click="activeTab = 'links'"
+        class="section-tab"
+        :class="{ 'is-active': activeSection === 'bindings' }"
+        :aria-selected="activeSection === 'bindings'"
+        @click="selectSection('bindings')"
       >
-        <Link2 :size="14" />
-        Links
-        <span class="tab-count">{{ draft.links.length }}</span>
+        <Database :size="14" />
+        Bindings
+        <span
+          v-if="driftReport && driftReport.totalErrors > 0"
+          class="drift-count-pill"
+        >
+          {{ driftReport.totalErrors }}
+        </span>
       </button>
       <button
+        v-if="closable"
         type="button"
-        role="tab"
-        class="editor-tab"
-        :class="{ 'is-active': activeTab === 'metrics' }"
-        :aria-selected="activeTab === 'metrics'"
-        @click="activeTab = 'metrics'"
+        class="editor-close-btn"
+        title="Close detail panel"
+        aria-label="Close detail panel"
+        @click="emit('close')"
       >
-        <Gauge :size="14" />
-        Metrics &amp; Filters
-        <span class="tab-count">{{ draft.metrics.length + draft.businessFilters.length }}</span>
+        <X :size="14" />
       </button>
     </div>
 
-    <div class="editor-body">
+    <template v-if="activeSection === 'models'">
+      <div class="editor-tabs" role="tablist" aria-label="Model editors">
+        <button
+          type="button"
+          role="tab"
+          class="editor-tab"
+          :class="{ 'is-active': activeTab === 'objects' }"
+          :aria-selected="activeTab === 'objects'"
+          @click="activeTab = 'objects'"
+        >
+          <Boxes :size="14" />
+          Objects &amp; Properties
+          <span class="tab-count">{{ draft.objects.length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="editor-tab"
+          :class="{ 'is-active': activeTab === 'links' }"
+          :aria-selected="activeTab === 'links'"
+          @click="activeTab = 'links'"
+        >
+          <Link2 :size="14" />
+          Links
+          <span class="tab-count">{{ draft.links.length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="editor-tab"
+          :class="{ 'is-active': activeTab === 'metrics' }"
+          :aria-selected="activeTab === 'metrics'"
+          @click="activeTab = 'metrics'"
+        >
+          <Gauge :size="14" />
+          Metrics &amp; Filters
+          <span class="tab-count">{{ draft.metrics.length + draft.businessFilters.length }}</span>
+        </button>
+      </div>
+
+      <div class="editor-body">
       <!-- TAB 1: OBJECTS & PROPERTIES -->
       <template v-if="activeTab === 'objects'">
         <div class="section-bar">
@@ -487,11 +637,22 @@ defineExpose({
             v-for="obj in draft.objects"
             :key="obj.id"
             class="entity-pill"
-            :class="{ 'is-selected': selectedObject?.id === obj.id }"
+            :class="{
+              'is-bound': isObjectBound(obj),
+              'is-unbound': !isObjectBound(obj),
+              'is-selected': selectedObject?.id === obj.id,
+            }"
             @click="emit('selectObject', obj.id)"
           >
             <div>
-              <strong>{{ obj.displayName }}</strong>
+              <strong class="entity-pill__title">
+                <span
+                  class="bind-dot"
+                  :class="isObjectBound(obj) ? 'bind-dot--bound' : 'bind-dot--unbound'"
+                  :title="isObjectBound(obj) ? 'Bound to physical table' : 'Unbound (no physical table)'"
+                />
+                {{ obj.displayName }}
+              </strong>
               <code>{{ obj.apiName }}</code>
             </div>
             <div class="row-actions">
@@ -733,7 +894,14 @@ defineExpose({
               @click="emit('selectLink', link.id)"
             >
               <td>
-                <div class="cell-title">{{ link.displayName }}</div>
+                <div class="cell-title cell-title--with-dot">
+                  <span
+                    class="bind-dot"
+                    :class="isLinkBound(link) ? 'bind-dot--bound' : 'bind-dot--unbound'"
+                    :title="isLinkBound(link) ? 'Bound link' : 'Unbound link (missing join binding)'"
+                  />
+                  {{ link.displayName }}
+                </div>
                 <code class="cell-code">{{ link.apiName }}</code>
               </td>
               <td>
@@ -940,7 +1108,23 @@ defineExpose({
         </table>
         <p v-else class="empty-hint">No Business Filters defined yet.</p>
       </template>
-    </div>
+      </div>
+    </template>
+
+    <BindingEditorPanel
+      v-else
+      embedded
+      :selected-tables="selectedTables"
+      :draft="draft"
+      :drift-report="driftReport"
+      :drift-loading="driftLoading"
+      :saving="saving"
+      :selected-object-id="selectedObjectId"
+      :selected-link-id="selectedLinkId"
+      @open-catalog-picker="emit('openCatalogPicker')"
+      @check-drift="emit('checkDrift')"
+      @save-draft="emit('saveDraft', $event)"
+    />
   </section>
 </template>
 
@@ -952,13 +1136,132 @@ defineExpose({
   overflow: hidden;
 }
 
-.editor-tabs {
+.view-switch-bar {
   display: flex;
-  gap: 4px;
-  padding: 8px 10px;
+  align-items: center;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-soft);
   flex-shrink: 0;
+}
+
+.panel-view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.section-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.view-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.view-switch-btn:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.view-switch-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
+.view-switch-sep {
+  color: var(--border-strong);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+  padding: 0 2px;
+}
+
+.section-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 12px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.section-tab:hover {
+  color: var(--text);
+}
+
+.section-tab.is-active {
+  color: var(--accent-strong);
+  border-bottom-color: var(--accent);
+}
+
+.drift-count-pill {
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.editor-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-soft);
+  flex-shrink: 0;
+}
+
+.editor-close-btn {
+  margin-left: auto;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.editor-close-btn:hover {
+  background: var(--surface-muted);
+  color: var(--text);
 }
 
 .editor-tab {
@@ -1167,9 +1470,43 @@ defineExpose({
   cursor: pointer;
 }
 
+.entity-pill.is-bound {
+  border-color: #5eead4;
+  background: #f0fdfa;
+}
+
+.entity-pill.is-unbound {
+  border-style: dashed;
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+
 .entity-pill.is-selected {
+  border-style: solid;
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+.entity-pill__title,
+.cell-title--with-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bind-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.bind-dot--bound {
+  background: #0d9488;
+}
+
+.bind-dot--unbound {
+  background: #f59e0b;
 }
 
 .entity-pill strong {

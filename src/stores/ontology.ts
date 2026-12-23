@@ -28,6 +28,13 @@ function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : 'Unexpected error'
 }
 
+/**
+ * Safely deep-clones Vue 3 reactive Proxy objects (where structuredClone throws DataCloneError).
+ */
+function clonePlain<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
 function toSummary(detail: OntologyWorkspaceDetail): OntologyWorkspaceSummary {
   return {
     id: detail.id,
@@ -50,7 +57,7 @@ function toSummary(detail: OntologyWorkspaceDetail): OntologyWorkspaceSummary {
 }
 
 export function computeAutoLayout(draft: OntologyDraft): OntologyDraft {
-  const objects = draft.objects.map((o) => structuredClone(o))
+  const objects = draft.objects.map((o) => clonePlain(o))
   if (objects.length === 0) return { ...draft, objects }
 
   // Rank nodes via outgoing link degrees so hub/parent entities sit neatly on the left/top
@@ -113,8 +120,8 @@ export function computeAutoLayout(draft: OntologyDraft): OntologyDraft {
     }
   }
 
-  const COL_GAP = 320
-  const ROW_GAP = 220
+  const COL_GAP = 300
+  const ROW_GAP = 130
   for (const [depth, colObjs] of layers.entries()) {
     colObjs.forEach((obj, rowIdx) => {
       obj.position = {
@@ -603,15 +610,19 @@ export const useOntologyStore = defineStore('ontology', () => {
   async function upsertObject(obj: ObjectTypeSpec): Promise<OntologyWorkspaceDetail> {
     const ws = activeWorkspace.value
     if (!ws) throw new Error('No active workspace.')
-    const draft = structuredClone(ws.draft)
-    const idx = draft.objects.findIndex((item) => item.id === obj.id)
+    const draft = clonePlain(ws.draft)
+    const plainObj = clonePlain(obj)
+    const idx = draft.objects.findIndex((item) => item.id === plainObj.id)
     if (idx >= 0) {
-      draft.objects[idx] = obj
+      draft.objects[idx] = plainObj
     } else {
       const offset = draft.objects.length
       draft.objects.push({
-        ...obj,
-        position: obj.position ?? { x: 80 + (offset % 3) * 320, y: 80 + Math.floor(offset / 3) * 220 },
+        ...plainObj,
+        position: plainObj.position ?? {
+          x: 80 + (offset % 3) * 320,
+          y: 80 + Math.floor(offset / 3) * 220,
+        },
       })
     }
     return saveDraft(draft)
@@ -641,14 +652,15 @@ export const useOntologyStore = defineStore('ontology', () => {
   ): Promise<OntologyWorkspaceDetail> {
     const ws = activeWorkspace.value
     if (!ws) throw new Error('No active workspace.')
-    const draft = structuredClone(ws.draft)
+    const draft = clonePlain(ws.draft)
     const obj = draft.objects.find((item) => item.id === objectId)
     if (!obj) throw new Error(`Object Type "${objectId}" not found.`)
-    const idx = obj.properties.findIndex((p) => p.id === prop.id)
+    const plainProp = clonePlain(prop)
+    const idx = obj.properties.findIndex((p) => p.id === plainProp.id)
     if (idx >= 0) {
-      obj.properties[idx] = prop
+      obj.properties[idx] = plainProp
     } else {
-      obj.properties.push(prop)
+      obj.properties.push(plainProp)
     }
     return saveDraft(draft)
   }
@@ -659,7 +671,7 @@ export const useOntologyStore = defineStore('ontology', () => {
   ): Promise<OntologyWorkspaceDetail> {
     const ws = activeWorkspace.value
     if (!ws) throw new Error('No active workspace.')
-    const draft = structuredClone(ws.draft)
+    const draft = clonePlain(ws.draft)
     const obj = draft.objects.find((item) => item.id === objectId)
     if (!obj) throw new Error(`Object Type "${objectId}" not found.`)
     obj.properties = obj.properties.filter((p) => p.id !== propertyId)
@@ -669,12 +681,13 @@ export const useOntologyStore = defineStore('ontology', () => {
   async function upsertLink(link: LinkTypeSpec): Promise<OntologyWorkspaceDetail> {
     const ws = activeWorkspace.value
     if (!ws) throw new Error('No active workspace.')
-    const draft = structuredClone(ws.draft)
-    const idx = draft.links.findIndex((item) => item.id === link.id)
+    const draft = clonePlain(ws.draft)
+    const plainLink = clonePlain(link)
+    const idx = draft.links.findIndex((item) => item.id === plainLink.id)
     if (idx >= 0) {
-      draft.links[idx] = link
+      draft.links[idx] = plainLink
     } else {
-      draft.links.push(link)
+      draft.links.push(plainLink)
     }
     return saveDraft(draft)
   }
@@ -682,7 +695,7 @@ export const useOntologyStore = defineStore('ontology', () => {
   async function deleteLink(linkId: string): Promise<OntologyWorkspaceDetail> {
     const ws = activeWorkspace.value
     if (!ws) throw new Error('No active workspace.')
-    const draft = structuredClone(ws.draft)
+    const draft = clonePlain(ws.draft)
     draft.links = draft.links.filter((l) => l.id !== linkId)
     return saveDraft(draft)
   }
@@ -690,12 +703,13 @@ export const useOntologyStore = defineStore('ontology', () => {
   async function upsertMetric(metric: MetricSpec): Promise<OntologyWorkspaceDetail> {
     const ws = activeWorkspace.value
     if (!ws) throw new Error('No active workspace.')
-    const draft = structuredClone(ws.draft)
-    const idx = draft.metrics.findIndex((item) => item.id === metric.id)
+    const draft = clonePlain(ws.draft)
+    const plainMetric = clonePlain(metric)
+    const idx = draft.metrics.findIndex((item) => item.id === plainMetric.id)
     if (idx >= 0) {
-      draft.metrics[idx] = metric
+      draft.metrics[idx] = plainMetric
     } else {
-      draft.metrics.push(metric)
+      draft.metrics.push(plainMetric)
     }
     return saveDraft(draft)
   }
@@ -703,7 +717,7 @@ export const useOntologyStore = defineStore('ontology', () => {
   async function deleteMetric(metricId: string): Promise<OntologyWorkspaceDetail> {
     const ws = activeWorkspace.value
     if (!ws) throw new Error('No active workspace.')
-    const draft = structuredClone(ws.draft)
+    const draft = clonePlain(ws.draft)
     draft.metrics = draft.metrics.filter((m) => m.id !== metricId)
     return saveDraft(draft)
   }
@@ -713,12 +727,13 @@ export const useOntologyStore = defineStore('ontology', () => {
   ): Promise<OntologyWorkspaceDetail> {
     const ws = activeWorkspace.value
     if (!ws) throw new Error('No active workspace.')
-    const draft = structuredClone(ws.draft)
-    const idx = draft.businessFilters.findIndex((item) => item.id === filter.id)
+    const draft = clonePlain(ws.draft)
+    const plainFilter = clonePlain(filter)
+    const idx = draft.businessFilters.findIndex((item) => item.id === plainFilter.id)
     if (idx >= 0) {
-      draft.businessFilters[idx] = filter
+      draft.businessFilters[idx] = plainFilter
     } else {
-      draft.businessFilters.push(filter)
+      draft.businessFilters.push(plainFilter)
     }
     return saveDraft(draft)
   }
@@ -726,7 +741,7 @@ export const useOntologyStore = defineStore('ontology', () => {
   async function deleteBusinessFilter(filterId: string): Promise<OntologyWorkspaceDetail> {
     const ws = activeWorkspace.value
     if (!ws) throw new Error('No active workspace.')
-    const draft = structuredClone(ws.draft)
+    const draft = clonePlain(ws.draft)
     draft.businessFilters = draft.businessFilters.filter((f) => f.id !== filterId)
     return saveDraft(draft)
   }

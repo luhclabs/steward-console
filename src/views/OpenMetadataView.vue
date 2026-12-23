@@ -5,9 +5,7 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   CheckCircle2,
-  Database,
   Eye,
-  FolderTree,
   GitBranch,
   Globe,
   KeyRound,
@@ -18,7 +16,6 @@ import {
   RefreshCw,
   Save,
   Search,
-  Server,
   ShieldAlert,
   ShieldCheck,
   Table2,
@@ -33,13 +30,8 @@ const baseUrlInput = ref('')
 const botTokenInput = ref('')
 const showConfigForm = ref(true)
 
-type TreeMode = 'domains' | 'hierarchy'
-const treeMode = ref<TreeMode>('domains')
 const searchQuery = ref('')
 const selectedDomainFqn = ref<string | null>(null)
-const selectedService = ref<string | null>(null)
-const selectedDatabase = ref<string | null>(null)
-const selectedSchema = ref<string | null>(null)
 
 const saveFeedback = ref<string | null>(null)
 
@@ -62,9 +54,6 @@ const flattenedDomains = computed(() => {
 })
 
 const activeFilterLabel = computed(() => {
-  if (selectedSchema.value) return `Schema: ${selectedSchema.value}`
-  if (selectedDatabase.value) return `Database: ${selectedDatabase.value}`
-  if (selectedService.value) return `Service: ${selectedService.value}`
   if (selectedDomainFqn.value) return `Domain: ${selectedDomainFqn.value}`
   return 'All Catalog Assets'
 })
@@ -73,9 +62,6 @@ function buildSearchParams(after?: string) {
   return {
     q: searchQuery.value.trim() || undefined,
     domain: selectedDomainFqn.value || undefined,
-    service: selectedService.value || undefined,
-    database: selectedDatabase.value || undefined,
-    schema: selectedSchema.value || undefined,
     limit: 50,
     after,
   }
@@ -122,41 +108,11 @@ async function handleTestAndBootstrap(): Promise<void> {
 
 function clearTreeFilters(): void {
   selectedDomainFqn.value = null
-  selectedService.value = null
-  selectedDatabase.value = null
-  selectedSchema.value = null
   void omStore.searchTables(buildSearchParams())
 }
 
 function pickDomain(domainFqn: string): void {
-  selectedService.value = null
-  selectedDatabase.value = null
-  selectedSchema.value = null
   selectedDomainFqn.value = selectedDomainFqn.value === domainFqn ? null : domainFqn
-  void omStore.searchTables(buildSearchParams())
-}
-
-function pickService(serviceName: string): void {
-  selectedDomainFqn.value = null
-  selectedDatabase.value = null
-  selectedSchema.value = null
-  selectedService.value = selectedService.value === serviceName ? null : serviceName
-  void omStore.searchTables(buildSearchParams())
-}
-
-function pickDatabase(databaseFqn: string): void {
-  selectedDomainFqn.value = null
-  selectedService.value = null
-  selectedSchema.value = null
-  selectedDatabase.value = selectedDatabase.value === databaseFqn ? null : databaseFqn
-  void omStore.searchTables(buildSearchParams())
-}
-
-function pickSchema(schemaFqn: string): void {
-  selectedDomainFqn.value = null
-  selectedService.value = null
-  selectedDatabase.value = null
-  selectedSchema.value = selectedSchema.value === schemaFqn ? null : schemaFqn
   void omStore.searchTables(buildSearchParams())
 }
 
@@ -334,43 +290,26 @@ onMounted(async () => {
       <Plug :size="28" class="empty-state__icon" />
       <h2>Connect OpenMetadata to Explore Your Catalog</h2>
       <p>
-        Enter your corporate OpenMetadata server URL and Bot JWT above to browse Domains, Database
-        Services, Schemas, Tables, Lineage, and PII-safe sample values.
+        Enter your corporate OpenMetadata server URL and Bot JWT above to browse Domains, Tables,
+        Lineage, and PII-safe sample values.
       </p>
     </div>
 
     <div v-else class="explorer-grid">
-      <!-- Left: Domain & Hierarchy Tree -->
-      <aside class="panel explorer-tree" aria-label="Catalog hierarchy">
+      <!-- Left: Domain Tree -->
+      <aside class="panel explorer-tree" aria-label="OpenMetadata domains">
         <div class="tree-tabs">
-          <button
-            type="button"
-            class="tree-tab"
-            :class="{ 'is-active': treeMode === 'domains' }"
-            @click="treeMode = 'domains'"
-          >
+          <div class="tree-tab is-active">
             <Globe :size="13" />
             Domains
-          </button>
-          <button
-            type="button"
-            class="tree-tab"
-            :class="{ 'is-active': treeMode === 'hierarchy' }"
-            @click="treeMode = 'hierarchy'"
-          >
-            <FolderTree :size="13" />
-            Service / DB
-          </button>
+          </div>
         </div>
 
         <div class="tree-body">
           <button
             type="button"
             class="tree-item"
-            :class="{
-              'is-active':
-                !selectedDomainFqn && !selectedService && !selectedDatabase && !selectedSchema,
-            }"
+            :class="{ 'is-active': !selectedDomainFqn }"
             @click="clearTreeFilters"
           >
             <Layers :size="13" />
@@ -379,14 +318,14 @@ onMounted(async () => {
 
           <div v-if="omStore.treeLoading" class="pane-loading">
             <Loader2 :size="15" class="spin" />
-            Loading catalog hierarchy…
+            Loading domains…
           </div>
           <div v-else-if="omStore.treeError" class="pane-error">
             <AlertCircle :size="15" />
             <span>{{ omStore.treeError }}</span>
           </div>
 
-          <template v-else-if="treeMode === 'domains'">
+          <template v-else>
             <button
               v-for="entry in flattenedDomains"
               :key="entry.node.id"
@@ -400,50 +339,6 @@ onMounted(async () => {
               <span class="tree-item__name">{{ entry.node.name }}</span>
             </button>
             <p v-if="flattenedDomains.length === 0" class="pane-empty">No domains returned.</p>
-          </template>
-
-          <template v-else>
-            <div v-for="svc in omStore.services" :key="svc.id" class="hierarchy-group">
-              <button
-                type="button"
-                class="tree-item tree-item--service"
-                :class="{ 'is-active': selectedService === svc.name }"
-                @click="pickService(svc.name)"
-              >
-                <Server :size="13" />
-                <span class="tree-item__name">{{ svc.name }}</span>
-                <span class="tree-item__meta">{{ svc.serviceType }}</span>
-              </button>
-
-              <div v-for="db in svc.databases" :key="db.id" class="hierarchy-db">
-                <button
-                  type="button"
-                  class="tree-item"
-                  :class="{ 'is-active': selectedDatabase === db.fullyQualifiedName }"
-                  style="padding-left: 22px"
-                  @click="pickDatabase(db.fullyQualifiedName)"
-                >
-                  <Database :size="13" />
-                  <span class="tree-item__name">{{ db.name }}</span>
-                </button>
-
-                <button
-                  v-for="schema in db.schemas"
-                  :key="schema.id"
-                  type="button"
-                  class="tree-item"
-                  :class="{ 'is-active': selectedSchema === schema.fullyQualifiedName }"
-                  style="padding-left: 36px"
-                  @click="pickSchema(schema.fullyQualifiedName)"
-                >
-                  <FolderTree :size="12" />
-                  <span class="tree-item__name">{{ schema.name }}</span>
-                </button>
-              </div>
-            </div>
-            <p v-if="omStore.services.length === 0" class="pane-empty">
-              No database services returned.
-            </p>
           </template>
         </div>
       </aside>
@@ -991,19 +886,18 @@ onMounted(async () => {
 }
 
 .tree-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  padding: 8px;
-  gap: 6px;
+  display: flex;
+  align-items: center;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--border);
 }
 
 .tree-tab {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 5px;
+  gap: 6px;
   height: 30px;
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;

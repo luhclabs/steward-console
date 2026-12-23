@@ -15,6 +15,7 @@ import {
   openMetadataConfigResponseSchema,
   openMetadataTestResultSchema,
   prePublishValidationReportSchema,
+  sandboxSessionSchema,
   sandboxTraceSchema,
   schemaDriftReportSchema,
   versionDiffResultSchema,
@@ -25,6 +26,7 @@ import {
   type CopilotStreamEvent,
   type CopilotTurnInput,
   type CopilotTurnResponse,
+  type CreateSandboxSessionInput,
   type CreateVersionInput,
   type CreateWorkspaceInput,
   type DataAgentConfigResponse,
@@ -39,6 +41,8 @@ import {
   type OpenMetadataTestResult,
   type PrePublishValidationReport,
   type SandboxQueryInput,
+  type SandboxSession,
+  type SandboxStreamEvent,
   type SandboxTrace,
   type SaveDataAgentConfigInput,
   type SaveOpenMetadataConfigInput,
@@ -48,6 +52,11 @@ import {
   type WorkspaceSkill,
 } from '@shared'
 import { API_BASE_URL, ApiError, request } from './http'
+import { ensureWorkflowTrace } from './mock/sandboxFixtures'
+import { streamTraceWorkflowEvents } from './mock/sandboxEngine'
+import { mockStudioApi } from './mock/studioApiMock'
+
+const httpLocalSessions = new Map<string, SandboxSession[]>()
 
 export interface CatalogTableSearchParams {
   q?: string
@@ -59,7 +68,7 @@ export interface CatalogTableSearchParams {
   after?: string
 }
 
-export const studioApi = {
+export const httpStudioApi = {
   async getHealth(): Promise<HealthCheckResponse> {
     const raw = await request<unknown>('/health')
     return healthCheckResponseSchema.parse(raw)
@@ -453,12 +462,146 @@ export const studioApi = {
     return ontologyVersionRecordSchema.parse(raw)
   },
 
+  async listSandboxSessions(workspaceId: string): Promise<SandboxSession[]> {
+    const history = await httpStudioApi.listSandboxHistory(workspaceId)
+    const local = httpLocalSessions.get(workspaceId) ?? []
+    const byId = new Map<string, SandboxSession>()
+
+    for (const s of local) {
+      byId.set(s.id, { ...s, traces: [...s.traces] })
+    }
+
+    for (const rawTrace of history) {
+      const trace: SandboxTrace = {
+        ...rawTrace,
+        workflow: ensureWorkflowTrace(rawTrace),
+      }
+      const sid = trace.sessionId ?? `sess_hist_${workspaceId}`
+      const existing = byId.get(sid)
+      if (existing) {
+        if (!existing.traces.some((t) => t.id === trace.id)) {
+          existing.traces.push(trace)
+        }
+        if (trace.createdAt > existing.updatedAt) existing.updatedAt = trace.createdAt
+      } else {
+        byId.set(sid, {
+          id: sid,
+          workspaceId,
+          title:
+            trace.question.length > 48
+              ? `${trace.question.slice(0, 48).trim()}…`
+              : trace.question,
+          mode: trace.mode,
+          versionId: null,
+          versionLabel: trace.mode === 'published' ? 'Published' : 'Draft',
+          description: 'Recorded sandbox evaluation session.',
+          tags: [trace.mode === 'published' ? 'OM Published' : 'Studio Draft'],
+          createdAt: trace.createdAt,
+          updatedAt: trace.createdAt,
+          traces: [trace],
+        })
+      }
+    }
+
+    const sessions = Array.from(byId.values())
+      .map((s) => ({
+        ...s,
+        traces: s.traces.sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+      }))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+
+    httpLocalSessions.set(workspaceId, sessions)
+    return sessions.map((s) => sandboxSessionSchema.parse(s))
+  },
+
+  async createSandboxSession(input: CreateSandboxSessionInput): Promise<SandboxSession> {
+    const existing = httpLocalSessions.get(input.workspaceId) ?? []
+    const now = new Date().toISOString()
+    const created: SandboxSession = sandboxSessionSchema.parse({
+      id: `sess_${Date.now().toString(36)}_${existing.length + 1}`,
+      workspaceId: input.workspaceId,
+      title: input.title?.trim() || `New Session #${existing.length + 1}`,
+      mode: input.mode ?? 'draft',
+      versionId: input.versionId ?? null,
+      versionLabel: input.versionLabel?.trim() || (input.mode === 'published' ? 'Published' : 'Draft'),
+      description: 'Interactive NL2SQL evaluation session.',
+      tags: ['Interactive'],
+      createdAt: now,
+      updatedAt: now,
+      traces: [],
+    })
+    httpLocalSessions.set(input.workspaceId, [created, ...existing])
+    return created
+  },
+
+  async deleteSandboxSession(workspaceId: string, sessionId: string): Promise<void> {
+    const existing = httpLocalSessions.get(workspaceId) ?? []
+    httpLocalSessions.set(
+      workspaceId,
+      existing.filter((s) => s.id !== sessionId),
+    )
+  },
+
   async runSandboxQuery(input: SandboxQueryInput): Promise<SandboxTrace> {
     const raw = await request<unknown>('/sandbox/query', {
       method: 'POST',
       body: JSON.stringify(input),
     })
-    return sandboxTraceSchema.parse(raw)
+    const parsed = sandboxTraceSchema.parse(raw)
+    return {
+      ...parsed,
+      sessionId: parsed.sessionId ?? input.sessionId,
+      workflow: ensureWorkflowTrace(parsed),
+    }
+  },
+
+  async streamSandboxQuery(
+    input: SandboxQueryInput,
+    onEvent: (event: SandboxStreamEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<SandboxTrace | null> {
+    const trace = await httpStudioApi.runSandboxQuery(input)
+    const wait = (ms: number, sig?: AbortSignal) =>
+      new Promise<void>((resolve, reject) => {
+        if (sig?.aborted) {
+          reject(new DOMException('Aborted', 'AbortError'))
+          return
+        }
+        const timer = setTimeout(resolve, ms)
+        sig?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer)
+            reject(new DOMException('Aborted', 'AbortError'))
+          },
+          { once: true },
+        )
+      })
+
+    try {
+      await streamTraceWorkflowEvents(trace, onEvent, wait, signal, 0.7)
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return null
+      throw err
+    }
+
+    if (input.sessionId) {
+      const sessions = httpLocalSessions.get(input.workspaceId) ?? []
+      const target = sessions.find((s) => s.id === input.sessionId)
+      if (target) {
+        if (target.traces.length === 0 && target.title.startsWith('New Session')) {
+          target.title =
+            trace.question.length > 48
+              ? `${trace.question.slice(0, 48).trim()}…`
+              : trace.question
+        }
+        target.traces.push(trace)
+        target.mode = trace.mode
+        target.updatedAt = trace.createdAt
+      }
+    }
+
+    return trace
   },
 
   async listSandboxHistory(workspaceId: string): Promise<SandboxTrace[]> {
@@ -468,3 +611,15 @@ export const studioApi = {
     return raw.map((item) => sandboxTraceSchema.parse(item))
   },
 }
+
+export type StudioApi = typeof httpStudioApi
+
+const useMockStudioApi = import.meta.env.VITE_USE_MOCK !== 'false'
+
+/**
+ * Single entry point for Ontology Modeling Studio API calls.
+ * Defaults to the in-browser mock implementation so demos work without starting the backend.
+ * Set VITE_USE_MOCK=false to connect to the real Fastify backend.
+ */
+export const studioApi: StudioApi = useMockStudioApi ? mockStudioApi : httpStudioApi
+export const isMockStudioApi = useMockStudioApi

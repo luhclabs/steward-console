@@ -29,14 +29,12 @@ const emit = defineEmits<{
 
 const name = ref(props.initialName)
 const description = ref(props.initialDescription)
-const primaryDomainFqn = ref(props.initialDomainFqn ?? '')
 
 watch(
-  () => [props.initialName, props.initialDescription, props.initialDomainFqn],
+  () => [props.initialName, props.initialDescription],
   () => {
     name.value = props.initialName
     description.value = props.initialDescription
-    primaryDomainFqn.value = props.initialDomainFqn ?? ''
   },
 )
 
@@ -45,7 +43,7 @@ function handleSubmit(): void {
   emit('submit', {
     name: name.value.trim(),
     description: description.value.trim(),
-    primaryDomainFqn: primaryDomainFqn.value.trim() || null,
+    primaryDomainFqn: props.initialDomainFqn ?? null,
   })
 }
 </script>
@@ -81,13 +79,6 @@ function handleSubmit(): void {
               rows="3"
               placeholder="Scope of business concepts, relationships, and NL2SQL use cases"
             ></textarea>
-          </label>
-          <label class="field">
-            <span>Primary OpenMetadata Domain (Optional)</span>
-            <input
-              v-model="primaryDomainFqn"
-              placeholder="e.g. Finance.Lending"
-            />
           </label>
 
           <p v-if="error" class="form-error" role="alert">{{ error }}</p>

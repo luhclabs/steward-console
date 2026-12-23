@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -n server,web -c blue,magenta \"npm run dev:server\" \"npm run dev:web\"",
+    "dev": "vite",
+    "dev:full": "concurrently -n server,web -c blue,magenta \"npm run dev:server\" \"VITE_USE_MOCK=false npm run dev:web\"",
     "dev:server": "tsx watch --tsconfig server/tsconfig.json server/src/index.ts",
     "dev:web": "vite",
     "start:server": "tsx --tsconfig server/tsconfig.json server/src/index.ts",

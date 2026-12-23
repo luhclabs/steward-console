@@ -61,7 +61,7 @@ describe('Console shell navigation and live health status', () => {
     })
 
     const navLabels = wrapper.findAll('.topnav__item').map((el) => el.text().trim())
-    expect(navLabels).toEqual(['Ontologies', 'Agents', 'OpenMetadata'])
+    expect(navLabels).toEqual(['Ontologies', 'Ask Data', 'OpenMetadata'])
 
     const statusButton = wrapper.find('.topbar__status')
     expect(statusButton.classes()).toContain('is-connected')

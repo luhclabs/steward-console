@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import {
   CUSTOM_OPTION_ID,
+  CUSTOM_OPTION_LABEL,
   copilotSessionSchema,
   ensureCustomOption,
   multipleChoiceQuestionSchema,
@@ -270,7 +271,7 @@ export class CopilotService {
         q.customText = ans.customText ?? ''
         const chosenLabels = ans.selectedOptionIds.map((optId) => {
           if (optId === CUSTOM_OPTION_ID) {
-            return `其他：自定义描述 (${ans.customText || '未填写'})`
+            return `${CUSTOM_OPTION_LABEL} (${ans.customText || 'not provided'})`
           }
           return q.options.find((o) => o.id === optId)?.label ?? optId
         })
@@ -332,7 +333,7 @@ export class CopilotService {
 
       const clusterQuestion: MultipleChoiceQuestion = ensureCustomOption({
         id: `q_cluster_${crypto.randomUUID().slice(0, 6)}`,
-        prompt: `已选择 ${workspace.selectedTables.length} 张数据表（超过单轮直出上限 25 张），已按主题聚类为 ${clusters.length} 个业务子主题。请选择优先起草的子主题：`,
+        prompt: `Selected ${workspace.selectedTables.length} tables (exceeds the single-turn limit of 25). Grouped into ${clusters.length} business themes. Choose which theme to draft first:`,
         multiSelect: false,
         category: 'cluster_selection',
         answered: false,
@@ -468,7 +469,7 @@ export class CopilotService {
                 ? [
                     ensureCustomOption({
                       id: `q_cluster_next_${crypto.randomUUID().slice(0, 6)}`,
-                      prompt: `已完成 "${chosenCluster.name}" 的草案建议。接下来要继续起草哪个子主题？`,
+                      prompt: `Draft proposal for "${chosenCluster.name}" is ready. Which business theme would you like to draft next?`,
                       multiSelect: false,
                       category: 'cluster_selection',
                       answered: false,

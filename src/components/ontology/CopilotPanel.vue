@@ -2,12 +2,19 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import {
   AlertCircle,
+  BarChart3,
   BookOpen,
   Bot,
+  CheckCheck,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
+  GitBranch,
   Layers,
+  Link2,
   Loader2,
+  SearchCheck,
   Send,
   Sparkles,
   Square,
@@ -20,6 +27,7 @@ import {
   type CopilotSession,
   type CopilotToolEvent,
   type MultipleChoiceQuestion,
+  type OntologyProposalBatch,
   type WorkspaceSkill,
 } from '@shared'
 
@@ -33,6 +41,9 @@ const props = withDefaults(
     reasoningText?: string
     statusHint?: string
     liveSteps?: CopilotToolEvent[]
+    draftObjectCount?: number
+    draftLinkCount?: number
+    pendingProposal?: OntologyProposalBatch | null
   }>(),
   {
     skills: () => [],
@@ -40,6 +51,9 @@ const props = withDefaults(
     reasoningText: '',
     statusHint: '',
     liveSteps: () => [],
+    draftObjectCount: 0,
+    draftLinkCount: 0,
+    pendingProposal: null,
   },
 )
 
@@ -47,6 +61,7 @@ const emit = defineEmits<{
   sendTurn: [payload: { message?: string; answers?: CopilotAnswerInput[]; triggerInitialDraft?: boolean }]
   cancelTurn: []
   openSkills: []
+  acceptAllProposals: []
 }>()
 
 const enabledSkills = computed(() => props.skills.filter((s) => s.enabled))
@@ -55,6 +70,100 @@ const feedEl = ref<HTMLElement | null>(null)
 const messageInput = ref('')
 const selections = reactive<Record<string, string[]>>({})
 const customTexts = reactive<Record<string, string>>({})
+const expandedToolTrace = reactive<Record<string, boolean>>({})
+
+interface QuickAction {
+  id: string
+  label: string
+  icon: typeof Link2
+  payload: { message?: string; triggerInitialDraft?: boolean }
+}
+
+const quickActions = computed<QuickAction[]>(() => {
+  const actions: QuickAction[] = []
+  if (props.selectedTableCount > 0 && props.draftObjectCount === 0) {
+    actions.push({
+      id: 'qa_initial',
+      label: 'Infer Entities & Links',
+      icon: Sparkles,
+      payload: { triggerInitialDraft: true },
+    })
+  }
+  actions.push(
+    {
+      id: 'qa_links',
+      label: 'Discover Missing Links',
+      icon: Link2,
+      payload: {
+        message: 'Scan OpenMetadata foreign keys and bridge tables to discover and add missing Link relationships',
+      },
+    },
+    {
+      id: 'qa_audit',
+      label: 'Model Health Audit',
+      icon: SearchCheck,
+      payload: {
+        message: 'Run a coverage audit on the current ontology to check for missing Links, metrics, and business filters',
+      },
+    },
+    {
+      id: 'qa_split',
+      label: 'Split Sub-Entities',
+      icon: GitBranch,
+      payload: {
+        message: 'How should we split business sub-entities (e.g., by customer segment or business type)?',
+      },
+    },
+    {
+      id: 'qa_kpi',
+      label: 'Add KPIs / Filters',
+      icon: BarChart3,
+      payload: {
+        message: 'Add core aggregate KPI metrics and reusable business filters for the current entities',
+      },
+    },
+  )
+  return actions
+})
+
+const pendingProposalBreakdown = computed(() => {
+  const items = (props.pendingProposal?.items ?? []).filter((i) => i.status === 'pending')
+  if (items.length === 0) return null
+  const objects = items.filter((i) => i.entityType === 'object').length
+  const links = items.filter((i) => i.entityType === 'link').length
+  const metrics = items.filter((i) => i.entityType === 'metric').length
+  const filters = items.filter((i) => i.entityType === 'businessFilter').length
+  const parts = [
+    objects > 0 ? `${objects} Objects` : '',
+    links > 0 ? `${links} Links` : '',
+    metrics > 0 ? `${metrics} Metrics` : '',
+    filters > 0 ? `${filters} Filters` : '',
+  ].filter(Boolean)
+  return {
+    batchId: props.pendingProposal!.id,
+    total: items.length,
+    summary: parts.join(' · ') || `${items.length} change(s)`,
+  }
+})
+
+function triggerQuickAction(action: QuickAction): void {
+  if (props.loading) return
+  emit('sendTurn', action.payload)
+}
+
+function toggleTrace(msgId: string): void {
+  expandedToolTrace[msgId] = !expandedToolTrace[msgId]
+}
+
+function answeredLabelsText(q: MultipleChoiceQuestion): string {
+  const labels = q.selectedOptionIds
+    .map((id) => {
+      if (id === CUSTOM_OPTION_ID) return 'Custom specification'
+      return q.options.find((o) => o.id === id)?.label ?? id
+    })
+    .filter(Boolean)
+  return labels.length > 0 ? labels.join(', ') : ''
+}
 
 watch(
   () => [
@@ -113,37 +222,18 @@ function submitMessage(): void {
   messageInput.value = ''
   emit('sendTurn', { message: text })
 }
-
-function triggerSmartDraft(): void {
-  if (props.loading) return
-  emit('sendTurn', { triggerInitialDraft: true })
-}
 </script>
 
 <template>
-  <aside class="copilot-panel panel" aria-label="AI Modeling Copilot">
+  <aside class="copilot-panel panel" aria-label="Modeling Chat">
     <header class="copilot-head">
       <div class="copilot-head__title">
         <span class="copilot-icon"><Bot :size="15" /></span>
         <div>
-          <h3>AI Modeling Copilot</h3>
+          <h3>Modeling Chat</h3>
           <p class="copilot-sub">Synced with live Draft &amp; canvas diffs</p>
         </div>
       </div>
-      <button
-        type="button"
-        class="copilot-draft-btn"
-        :disabled="loading || selectedTableCount === 0"
-        :title="
-          selectedTableCount > 25
-            ? 'Cluster >25 tables by business theme and draft incrementally'
-            : 'Start interactive AI drafting with disambiguation cards'
-        "
-        @click="triggerSmartDraft"
-      >
-        <Sparkles :size="12" />
-        {{ selectedTableCount > 25 ? `Cluster (${selectedTableCount})` : 'Draft / Refine' }}
-      </button>
     </header>
 
     <!-- Active workspace modeling skills indicator -->
@@ -194,8 +284,8 @@ function triggerSmartDraft(): void {
       <div v-if="!session || session.messages.length === 0" class="copilot-empty">
         <Sparkles :size="20" class="copilot-empty__icon" />
         <p>
-          Ask the Copilot to refine your Ontology, resolve join/filter ambiguities with
-          multiple-choice cards, or cluster &gt;25 OpenMetadata tables into sub-themes.
+          Ask Modeling Chat to refine your Ontology, discover FK &amp; M:N bridge Links, resolve
+          join/filter ambiguities with multiple-choice cards, or cluster &gt;25 OpenMetadata tables.
         </p>
       </div>
 
@@ -207,23 +297,66 @@ function triggerSmartDraft(): void {
       >
         <div class="msg-head">
           <component :is="msg.role === 'user' ? User : Bot" :size="12" />
-          <span>{{ msg.role === 'user' ? 'You' : 'Copilot' }}</span>
+          <span>{{ msg.role === 'user' ? 'You' : 'Modeling Chat' }}</span>
         </div>
         <p class="msg-body">{{ msg.content }}</p>
 
-        <!-- Historical DataAgent tool / subagent steps -->
-        <div v-if="msg.toolEvents && msg.toolEvents.length > 0" class="tool-strip">
-          <span
-            v-for="ev in msg.toolEvents"
-            :key="ev.id"
-            class="tool-chip"
-            :class="`tool-chip--${ev.status}`"
-            :title="ev.summary || ev.name"
-          >
-            <Cpu v-if="ev.kind === 'subagent'" :size="11" />
-            <Wrench v-else :size="11" />
-            {{ ev.name }}
+        <!-- Historical DataAgent tool / subagent steps (click to inspect summaries) -->
+        <div v-if="msg.toolEvents && msg.toolEvents.length > 0" class="tool-block">
+          <div class="tool-strip">
+            <button
+              v-for="ev in msg.toolEvents"
+              :key="ev.id"
+              type="button"
+              class="tool-chip"
+              :class="`tool-chip--${ev.status}`"
+              :title="ev.summary || ev.name"
+              @click="toggleTrace(msg.id)"
+            >
+              <Cpu v-if="ev.kind === 'subagent'" :size="11" />
+              <Wrench v-else :size="11" />
+              {{ ev.name }}
+            </button>
+            <button
+              type="button"
+              class="trace-toggle-btn"
+              :aria-expanded="Boolean(expandedToolTrace[msg.id])"
+              @click="toggleTrace(msg.id)"
+            >
+              <component :is="expandedToolTrace[msg.id] ? ChevronUp : ChevronDown" :size="11" />
+              {{ expandedToolTrace[msg.id] ? 'Hide Trace' : 'Execution Trace' }}
+            </button>
+          </div>
+          <ul v-if="expandedToolTrace[msg.id]" class="trace-detail-list">
+            <li v-for="ev in msg.toolEvents" :key="`detail-${ev.id}`" class="trace-detail-item">
+              <code>{{ ev.name }}</code>
+              <span>{{ ev.summary || ev.status }}</span>
+            </li>
+          </ul>
+        </div>
+
+        <!-- Live Pending Proposal Attachment Pill -->
+        <div
+          v-if="
+            msg.proposalBatchId &&
+            pendingProposalBreakdown &&
+            msg.proposalBatchId === pendingProposalBreakdown.batchId
+          "
+          class="proposal-pill-bar"
+        >
+          <span class="proposal-pill-bar__info">
+            <Sparkles :size="12" />
+            Pending Proposals: {{ pendingProposalBreakdown.summary }}
           </span>
+          <button
+            type="button"
+            class="proposal-pill-bar__btn"
+            :disabled="loading"
+            @click="emit('acceptAllProposals')"
+          >
+            <CheckCheck :size="11" />
+            Accept All
+          </button>
         </div>
 
         <!-- Multiple-Choice Question Cards -->
@@ -262,14 +395,14 @@ function triggerSmartDraft(): void {
             </label>
           </div>
 
-          <!-- Custom Free-Text Input when 其他：自定义描述 is selected -->
+          <!-- Custom Free-Text Input when Other: Custom specification is selected -->
           <textarea
             v-if="isCustomExpanded(q)"
             v-model="customTexts[q.id]"
             class="mc-custom-input"
             rows="2"
             :disabled="q.answered || loading"
-            placeholder="请输入自定义业务语义、实体拆分规则或连接条件说明…"
+            placeholder="Enter custom business semantics, entity split rules, or join conditions…"
           ></textarea>
 
           <div v-if="!q.answered" class="mc-card__foot">
@@ -280,11 +413,16 @@ function triggerSmartDraft(): void {
               @click="submitQuestion(q)"
             >
               <Loader2 v-if="loading" :size="12" class="spin" />
-              Submit Selection
+              Submit Selection{{
+                q.multiSelect && (selections[q.id]?.length ?? 0) > 0
+                  ? ` (${selections[q.id].length})`
+                  : ''
+              }}
             </button>
           </div>
           <p v-else class="mc-answered-note">
             <CheckCircle2 :size="12" /> Submitted
+            <span v-if="answeredLabelsText(q)"> · {{ answeredLabelsText(q) }}</span>
             <span v-if="q.customText"> · "{{ q.customText }}"</span>
           </p>
         </div>
@@ -293,7 +431,7 @@ function triggerSmartDraft(): void {
       <div v-if="loading" class="msg msg--assistant msg--streaming">
         <div class="msg-head">
           <Bot :size="12" />
-          <span>DataAgent Copilot</span>
+          <span>Modeling Chat</span>
           <Loader2 :size="11" class="spin" />
         </div>
 
@@ -324,10 +462,25 @@ function triggerSmartDraft(): void {
       </div>
     </div>
 
+    <!-- Context-aware quick action chips -->
+    <div class="quick-actions" aria-label="Modeling Chat quick actions">
+      <button
+        v-for="qa in quickActions"
+        :key="qa.id"
+        type="button"
+        class="quick-chip"
+        :disabled="loading"
+        @click="triggerQuickAction(qa)"
+      >
+        <component :is="qa.icon" :size="11" />
+        {{ qa.label }}
+      </button>
+    </div>
+
     <form class="copilot-composer" @submit.prevent="submitMessage">
       <input
         v-model="messageInput"
-        placeholder="Instruct Copilot (e.g. split Corporate vs Retail Loan)…"
+        placeholder="Instruct Modeling Chat (e.g., discover missing Links / split Loan)…"
         :disabled="loading"
       />
       <button
@@ -390,20 +543,6 @@ function triggerSmartDraft(): void {
 .copilot-sub {
   font-size: 10.5px;
   color: var(--text-muted);
-}
-
-.copilot-draft-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 9px;
-  border: 1px solid #c7d2fe;
-  border-radius: 7px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-size: 11px;
-  font-weight: 650;
 }
 
 .cluster-strip {
@@ -717,11 +856,18 @@ function triggerSmartDraft(): void {
   background: var(--danger);
 }
 
+.tool-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+
 .tool-strip {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 4px;
-  margin-top: 6px;
 }
 
 .tool-chip {
@@ -729,11 +875,134 @@ function triggerSmartDraft(): void {
   align-items: center;
   gap: 4px;
   padding: 2px 6px;
+  border: none;
   border-radius: var(--radius-pill);
   font-size: 10.5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   background: var(--surface-muted);
   color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.trace-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.trace-toggle-btn:hover {
+  border-color: #c7d2fe;
+  color: var(--accent-strong);
+}
+
+.trace-detail-list {
+  margin: 0;
+  padding: 6px 8px;
+  list-style: none;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.trace-detail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.trace-detail-item code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: var(--accent-strong);
+}
+
+.proposal-pill-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #a7f3d0;
+  background: #ecfdf5;
+  color: #065f46;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.proposal-pill-bar__info {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.proposal-pill-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border: none;
+  border-radius: 6px;
+  background: #059669;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.proposal-pill-bar__btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-soft);
+}
+
+.quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.quick-chip:hover:not(:disabled) {
+  border-color: #a5b4fc;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.quick-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .tool-chip--completed {

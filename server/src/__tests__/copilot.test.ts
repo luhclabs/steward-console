@@ -32,7 +32,7 @@ function parseSseEvents(rawBody: string): CopilotStreamEvent[] {
 }
 
 describe('AI Modeling Copilot via DataAgent: SSE streaming, multiple-choice cards, manual Draft edit sync, and >25 table clustering', () => {
-  it('streams tool/subagent progress over SSE, submits multiple-choice answers (including 其他：自定义描述), syncs manual Draft edits into DataAgent context, and clusters >25 tables', async () => {
+  it('streams tool/subagent progress over SSE, submits multiple-choice answers (including Other: Custom specification), syncs manual Draft edits into DataAgent context, and clusters >25 tables', async () => {
     const omState = createDefaultMockOmState()
     // Seed 28 tables across 2 domains/schemas so >25 triggers thematic clustering
     for (let i = 1; i <= 14; i++) {
@@ -147,7 +147,7 @@ describe('AI Modeling Copilot via DataAgent: SSE streaming, multiple-choice card
                 questions: [
                   {
                     id: 'q_overdue',
-                    prompt: '请选择“逾期贷款”的业务判定口径：',
+                    prompt: 'Select the business rule for defining "Overdue Loan":',
                     multiSelect: false,
                     category: 'rule',
                     options: [
@@ -332,7 +332,7 @@ describe('AI Modeling Copilot via DataAgent: SSE streaming, multiple-choice card
     const ruleQ = lastAssistantMsg.questions[0]
     expect(ruleQ.options[ruleQ.options.length - 1].label).toBe(CUSTOM_OPTION_LABEL)
 
-    // Turn 4: Submit custom free-text fallback (`其他：自定义描述`)
+    // Turn 4: Submit custom free-text fallback (`Other: Custom specification`)
     const t4Res = await app.inject({
       method: 'POST',
       url: `/api/workspaces/${ws.id}/copilot/turns`,

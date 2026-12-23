@@ -546,7 +546,7 @@ export class ProposalService {
 
     if (targetFqns.length === 0) {
       const err = new Error(
-        'Select at least one OpenMetadata table in the workspace Catalog Scope before running AI drafting.',
+        'Select at least one OpenMetadata table in the workspace Catalog Scope before running Schema Inferring.',
       ) as Error & { statusCode?: number }
       err.statusCode = 400
       throw err

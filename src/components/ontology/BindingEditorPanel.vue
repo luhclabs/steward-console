@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -23,13 +23,24 @@ import type {
   SchemaDriftReport,
 } from '@shared'
 
-const props = defineProps<{
-  selectedTables: string[]
-  draft: OntologyDraft
-  driftReport: SchemaDriftReport | null
-  driftLoading: boolean
-  saving?: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    selectedTables: string[]
+    draft: OntologyDraft
+    driftReport: SchemaDriftReport | null
+    driftLoading: boolean
+    saving?: boolean
+    embedded?: boolean
+    selectedObjectId?: string | null
+    selectedLinkId?: string | null
+  }>(),
+  {
+    saving: false,
+    embedded: false,
+    selectedObjectId: null,
+    selectedLinkId: null,
+  },
+)
 
 const emit = defineEmits<{
   openCatalogPicker: []
@@ -38,7 +49,21 @@ const emit = defineEmits<{
 }>()
 
 type BindTab = 'objects' | 'links' | 'metrics'
-const activeTab = ref<BindTab>('objects')
+const activeTab = ref<BindTab>(props.selectedLinkId ? 'links' : 'objects')
+
+watch(
+  () => props.selectedLinkId,
+  (id) => {
+    if (id) activeTab.value = 'links'
+  },
+)
+
+watch(
+  () => props.selectedObjectId,
+  (id) => {
+    if (id && !props.selectedLinkId) activeTab.value = 'objects'
+  },
+)
 
 const tableOptions = computed(() => {
   const set = new Set<string>(props.selectedTables)
@@ -79,7 +104,7 @@ function issuesForEntity(kind: string, id: string) {
 }
 
 function cloneAndMutate(mutator: (draft: OntologyDraft) => void): void {
-  const next = structuredClone(props.draft)
+  const next = JSON.parse(JSON.stringify(props.draft)) as OntologyDraft
   mutator(next)
   emit('saveDraft', next)
 }
@@ -191,7 +216,11 @@ function objById(id: string): ObjectTypeSpec | undefined {
 </script>
 
 <template>
-  <section class="bindings-panel panel" aria-label="Physical catalog bindings and drift inspector">
+  <section
+    class="bindings-panel"
+    :class="embedded ? 'bindings-panel--embedded' : 'panel'"
+    aria-label="Physical catalog bindings and drift inspector"
+  >
     <!-- Top Scope & Drift Bar -->
     <div class="scope-bar">
       <div class="scope-bar__left">
@@ -286,7 +315,10 @@ function objById(id: string): ObjectTypeSpec | undefined {
           v-for="obj in draft.objects"
           :key="obj.id"
           class="bind-card"
-          :class="{ 'has-drift': issuesForEntity('object', obj.id).some((i) => i.severity === 'error') }"
+          :class="{
+            'is-selected': selectedObjectId === obj.id,
+            'has-drift': issuesForEntity('object', obj.id).some((i) => i.severity === 'error'),
+          }"
         >
           <header class="bind-card__head">
             <div>
@@ -484,7 +516,10 @@ function objById(id: string): ObjectTypeSpec | undefined {
           v-for="link in draft.links"
           :key="link.id"
           class="bind-card"
-          :class="{ 'has-drift': issuesForEntity('link', link.id).some((i) => i.severity === 'error') }"
+          :class="{
+            'is-selected': selectedLinkId === link.id,
+            'has-drift': issuesForEntity('link', link.id).some((i) => i.severity === 'error'),
+          }"
         >
           <header class="bind-card__head">
             <div>
@@ -786,6 +821,14 @@ function objById(id: string): ObjectTypeSpec | undefined {
   position: relative;
 }
 
+.bindings-panel--embedded {
+  flex: 1;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
 .scope-bar {
   display: flex;
   align-items: center;
@@ -915,6 +958,11 @@ function objById(id: string): ObjectTypeSpec | undefined {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.bind-card.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .bind-card.has-drift {

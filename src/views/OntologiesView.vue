@@ -3,31 +3,22 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   AlertCircle,
-  BookOpen,
   Bot,
-  Columns2,
-  Database,
   FolderPlus,
   Globe,
   History,
   Loader2,
-  Network,
   Pencil,
   Plus,
   Rocket,
-  SlidersHorizontal,
-  Sparkles,
-  Table2,
   Trash2,
 } from 'lucide-vue-next'
-import BindingEditorPanel from '@/components/ontology/BindingEditorPanel.vue'
 import CatalogScopeModal from '@/components/ontology/CatalogScopeModal.vue'
 import CopilotPanel from '@/components/ontology/CopilotPanel.vue'
-import DataAgentSettingsModal from '@/components/ontology/DataAgentSettingsModal.vue'
 import ModelingCanvas, { type CanvasDiffBadge } from '@/components/ontology/ModelingCanvas.vue'
 import ProposalReviewBar from '@/components/ontology/ProposalReviewBar.vue'
 import PublishModal from '@/components/ontology/PublishModal.vue'
-import StructuredEditors from '@/components/ontology/StructuredEditors.vue'
+import StructuredEditors, { type EditorSection } from '@/components/ontology/StructuredEditors.vue'
 import VersionHistoryPanel from '@/components/ontology/VersionHistoryPanel.vue'
 import WorkspaceFormModal from '@/components/ontology/WorkspaceFormModal.vue'
 import WorkspaceSkillsModal from '@/components/ontology/WorkspaceSkillsModal.vue'
@@ -49,14 +40,16 @@ const route = useRoute()
 const router = useRouter()
 const ontologyStore = useOntologyStore()
 
-type LayoutMode = 'split' | 'canvas' | 'table' | 'bindings' | 'versions'
-const layoutMode = ref<LayoutMode>('split')
+type LayoutMode = 'canvas' | 'table' | 'versions'
+const layoutMode = ref<LayoutMode>('canvas')
+const canvasInspectorOpen = ref(false)
+const editorSection = ref<EditorSection>('models')
 const selectedObjectId = ref<string | null>(null)
 const selectedLinkId = ref<string | null>(null)
 const showCreateModal = ref(false)
 const showEditModal = ref(false)
 const showCatalogPicker = ref(false)
-const showDataAgentSettings = ref(false)
+const catalogPickerMode = ref<'scope' | 'ai-draft'>('scope')
 const showSkillsModal = ref(false)
 const showPublishModal = ref(false)
 const showCopilot = ref(true)
@@ -66,9 +59,6 @@ const skillsError = ref<string | null>(null)
 
 const workspaceId = computed(() => String(route.params.workspaceId ?? ''))
 const workspace = computed(() => ontologyStore.activeWorkspace)
-const enabledSkillsCount = computed(
-  () => (workspace.value?.skills ?? []).filter((s) => s.enabled).length,
-)
 
 const pendingProposalItems = computed(() =>
   (ontologyStore.pendingProposal?.items ?? []).filter((i) => i.status === 'pending'),
@@ -151,11 +141,67 @@ async function ensureActiveWorkspace(): Promise<void> {
   }
 }
 
+const showStructuredEditors = computed(
+  () => layoutMode.value === 'table' || (layoutMode.value === 'canvas' && canvasInspectorOpen.value),
+)
+
+const workspaceLayoutClass = computed(() =>
+  layoutMode.value === 'canvas' && canvasInspectorOpen.value
+    ? 'layout--split'
+    : `layout--${layoutMode.value}`,
+)
+
+function setLayoutMode(mode: LayoutMode): void {
+  layoutMode.value = mode
+  if (mode === 'canvas') {
+    canvasInspectorOpen.value = false
+  }
+}
+
+watch(layoutMode, (mode) => {
+  if (mode === 'versions') {
+    showCopilot.value = false
+  }
+})
+
+function handleSwitchCanvasTableView(mode: 'canvas' | 'table'): void {
+  setLayoutMode(mode)
+}
+
+function handleOpenDraft(): void {
+  layoutMode.value = 'canvas'
+  canvasInspectorOpen.value = false
+  showCopilot.value = true
+}
+
+function handleCanvasSelectObject(objectId: string): void {
+  selectedObjectId.value = objectId
+  selectedLinkId.value = null
+  if (layoutMode.value === 'canvas') {
+    canvasInspectorOpen.value = true
+  }
+}
+
+function handleCanvasSelectLink(linkId: string): void {
+  selectedLinkId.value = linkId
+  if (layoutMode.value === 'canvas') {
+    canvasInspectorOpen.value = true
+  }
+}
+
+function handleCloseCanvasInspector(): void {
+  canvasInspectorOpen.value = false
+  selectedObjectId.value = null
+  selectedLinkId.value = null
+}
+
 watch(
   workspaceId,
   () => {
     selectedObjectId.value = null
     selectedLinkId.value = null
+    canvasInspectorOpen.value = false
+    editorSection.value = 'models'
     void ensureActiveWorkspace()
   },
   { immediate: true },
@@ -252,11 +298,21 @@ function handleDeleteFilter(filterId: string): void {
   void ontologyStore.deleteBusinessFilter(filterId)
 }
 
+function openCatalogScopePicker(): void {
+  catalogPickerMode.value = 'scope'
+  showCatalogPicker.value = true
+}
+
 async function handleSaveCatalogScope(selectedTables: string[]): Promise<void> {
   if (!workspace.value) return
+  const triggerAiDraftAfterSave = catalogPickerMode.value === 'ai-draft'
   await ontologyStore.updateWorkspaceMeta(workspace.value.id, { selectedTables })
   showCatalogPicker.value = false
   void ontologyStore.refreshDrift(workspace.value.id)
+  if (triggerAiDraftAfterSave && selectedTables.length > 0) {
+    showCopilot.value = true
+    await ontologyStore.sendCopilotTurn({ triggerInitialDraft: true })
+  }
 }
 
 function openSkillsModal(): void {
@@ -280,14 +336,10 @@ async function handleSaveFullDraft(draft: OntologyDraft): Promise<void> {
   void ontologyStore.refreshDrift()
 }
 
-async function handleRunAiDraft(): Promise<void> {
+function handleRunAiDraft(): void {
   if (!workspace.value) return
-  if (workspace.value.selectedTables.length === 0) {
-    showCatalogPicker.value = true
-    return
-  }
-  showCopilot.value = true
-  await ontologyStore.sendCopilotTurn({ triggerInitialDraft: true })
+  catalogPickerMode.value = 'ai-draft'
+  showCatalogPicker.value = true
 }
 
 async function handleEditProposalItem(payload: {
@@ -310,15 +362,23 @@ async function handlePublishVersion(input: CreateVersionInput): Promise<void> {
 
 function handleJumpToIssue(issue: ValidationIssue): void {
   showPublishModal.value = false
-  if (issue.code === 'MISSING_PRIMARY_TABLE' || issue.code === 'SCHEMA_DRIFT' || issue.code === 'MISSING_LINK_BINDING') {
-    layoutMode.value = 'bindings'
-    return
+  layoutMode.value = 'canvas'
+  canvasInspectorOpen.value = true
+  if (
+    issue.code === 'MISSING_PRIMARY_TABLE' ||
+    issue.code === 'SCHEMA_DRIFT' ||
+    issue.code === 'MISSING_LINK_BINDING'
+  ) {
+    editorSection.value = 'bindings'
+  } else {
+    editorSection.value = 'models'
   }
-  layoutMode.value = 'split'
   if (issue.entityKind === 'object' && issue.entityId) {
     selectedObjectId.value = issue.entityId
+    selectedLinkId.value = null
   } else if (issue.parentObjectId) {
     selectedObjectId.value = issue.parentObjectId
+    selectedLinkId.value = null
   } else if (issue.entityKind === 'link' && issue.entityId) {
     selectedLinkId.value = issue.entityId
   }
@@ -373,104 +433,22 @@ function handleJumpToIssue(issue: ValidationIssue): void {
             >
               <Trash2 :size="13" />
             </button>
+            <button
+              type="button"
+              class="icon-action icon-action--versions"
+              :class="{ 'is-active': layoutMode === 'versions' }"
+              title="Versions"
+              aria-label="Versions"
+              :aria-pressed="layoutMode === 'versions'"
+              @click="setLayoutMode(layoutMode === 'versions' ? 'canvas' : 'versions')"
+            >
+              <History :size="13" />
+            </button>
           </div>
           <p v-if="workspace.description" class="workspace-desc">{{ workspace.description }}</p>
         </div>
 
-        <div class="studio-header__controls">
-          <div class="layout-switch" role="group" aria-label="Editor layout">
-            <button
-              type="button"
-              class="layout-btn"
-              :class="{ 'is-active': layoutMode === 'split' }"
-              @click="layoutMode = 'split'"
-            >
-              <Columns2 :size="13" />
-              Split
-            </button>
-            <button
-              type="button"
-              class="layout-btn"
-              :class="{ 'is-active': layoutMode === 'canvas' }"
-              @click="layoutMode = 'canvas'"
-            >
-              <Network :size="13" />
-              Canvas
-            </button>
-            <button
-              type="button"
-              class="layout-btn"
-              :class="{ 'is-active': layoutMode === 'table' }"
-              @click="layoutMode = 'table'"
-            >
-              <Table2 :size="13" />
-              Tables
-            </button>
-            <button
-              type="button"
-              class="layout-btn"
-              :class="{ 'is-active': layoutMode === 'bindings' }"
-              @click="layoutMode = 'bindings'"
-            >
-              <Database :size="13" />
-              Bindings
-              <span
-                v-if="ontologyStore.driftReport && ontologyStore.driftReport.totalErrors > 0"
-                class="drift-count-pill"
-              >
-                {{ ontologyStore.driftReport.totalErrors }}
-              </span>
-            </button>
-            <button
-              type="button"
-              class="layout-btn"
-              :class="{ 'is-active': layoutMode === 'versions' }"
-              @click="layoutMode = 'versions'"
-            >
-              <History :size="13" />
-              Versions
-            </button>
-          </div>
-
-          <button
-            type="button"
-            class="btn-outline"
-            :class="{ 'is-active-outline': enabledSkillsCount > 0 }"
-            title="Configure workspace modeling skills"
-            @click="openSkillsModal"
-          >
-            <BookOpen :size="13" />
-            Skills
-            <span v-if="enabledSkillsCount > 0" class="skills-count-pill">
-              {{ enabledSkillsCount }}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            class="btn-outline"
-            title="Configure DataAgent runtime"
-            @click="showDataAgentSettings = true"
-          >
-            <SlidersHorizontal :size="13" />
-            DataAgent
-          </button>
-
-          <button
-            type="button"
-            class="btn-outline"
-            :disabled="ontologyStore.proposalLoading || ontologyStore.copilotLoading"
-            @click="handleRunAiDraft"
-          >
-            <Loader2
-              v-if="ontologyStore.proposalLoading || ontologyStore.copilotLoading"
-              :size="13"
-              class="spin"
-            />
-            <Sparkles v-else :size="13" />
-            AI Draft
-          </button>
-
+        <div v-if="layoutMode !== 'versions'" class="studio-header__controls">
           <button
             type="button"
             class="btn-outline"
@@ -478,7 +456,7 @@ function handleJumpToIssue(issue: ValidationIssue): void {
             @click="showCopilot = !showCopilot"
           >
             <Bot :size="13" />
-            Copilot
+            Modeling Chat
           </button>
 
           <button
@@ -504,6 +482,7 @@ function handleJumpToIssue(issue: ValidationIssue): void {
         v-if="ontologyStore.pendingProposal"
         :batch="ontologyStore.pendingProposal"
         :saving="ontologyStore.saving"
+        :objects="workspace.draft.objects"
         @accept-item="ontologyStore.resolveProposalItem($event, 'accept')"
         @reject-item="ontologyStore.resolveProposalItem($event, 'reject')"
         @edit-item="handleEditProposalItem"
@@ -512,8 +491,8 @@ function handleJumpToIssue(issue: ValidationIssue): void {
       />
 
       <div class="studio-body">
-        <div class="studio-workspace" :class="`layout--${layoutMode}`">
-          <div v-if="layoutMode === 'split' || layoutMode === 'canvas'" class="canvas-pane panel">
+        <div class="studio-workspace" :class="workspaceLayoutClass">
+          <div v-if="layoutMode === 'canvas'" class="canvas-pane panel">
             <ModelingCanvas
               :draft="workspace.draft"
               :selected-object-id="selectedObjectId"
@@ -524,11 +503,13 @@ function handleJumpToIssue(issue: ValidationIssue): void {
               :link-diff-map="linkDiffMap"
               :ghost-objects="ghostObjects"
               :ghost-links="ghostLinks"
-              @select-object="
-                selectedObjectId = $event;
-                selectedLinkId = null
-              "
-              @select-link="selectedLinkId = $event"
+              :view-mode="'canvas'"
+              :inferring="ontologyStore.proposalLoading || ontologyStore.copilotLoading"
+              @select-object="handleCanvasSelectObject"
+              @select-link="handleCanvasSelectLink"
+              @clear-selection="layoutMode === 'canvas' && handleCloseCanvasInspector()"
+              @switch-view="handleSwitchCanvasTableView"
+              @run-inferring="handleRunAiDraft"
               @move-object="handleMoveObject"
               @auto-layout="ontologyStore.applyAutoLayout()"
               @accept-proposal-item="ontologyStore.resolveProposalItem($event, 'accept')"
@@ -537,12 +518,24 @@ function handleJumpToIssue(issue: ValidationIssue): void {
           </div>
 
           <StructuredEditors
-            v-if="layoutMode === 'split' || layoutMode === 'table'"
+            v-if="showStructuredEditors"
+            v-model:section="editorSection"
             class="editors-pane"
             :draft="workspace.draft"
             :selected-object-id="selectedObjectId"
             :selected-link-id="selectedLinkId"
             :saving="ontologyStore.saving"
+            :closable="layoutMode === 'canvas'"
+            :show-view-toggle="layoutMode === 'table'"
+            :view-mode="layoutMode === 'table' ? 'table' : 'canvas'"
+            :selected-tables="workspace.selectedTables"
+            :drift-report="ontologyStore.driftReport"
+            :drift-loading="ontologyStore.driftLoading"
+            @close="handleCloseCanvasInspector"
+            @switch-view="handleSwitchCanvasTableView"
+            @open-catalog-picker="openCatalogScopePicker"
+            @check-drift="ontologyStore.refreshDrift()"
+            @save-draft="handleSaveFullDraft"
             @select-object="
               selectedObjectId = $event;
               selectedLinkId = null
@@ -560,24 +553,13 @@ function handleJumpToIssue(issue: ValidationIssue): void {
             @delete-filter="handleDeleteFilter"
           />
 
-          <BindingEditorPanel
-            v-if="layoutMode === 'bindings'"
-            :selected-tables="workspace.selectedTables"
-            :draft="workspace.draft"
-            :drift-report="ontologyStore.driftReport"
-            :drift-loading="ontologyStore.driftLoading"
-            :saving="ontologyStore.saving"
-            @open-catalog-picker="showCatalogPicker = true"
-            @check-drift="ontologyStore.refreshDrift()"
-            @save-draft="handleSaveFullDraft"
-          />
-
           <VersionHistoryPanel
             v-if="layoutMode === 'versions'"
+            :draft="workspace.draft"
             :versions="ontologyStore.versions"
             :loading="ontologyStore.versionsLoading"
             :syncing-version-id="ontologyStore.syncingVersionId"
-            :load-diff-fn="ontologyStore.loadDiff"
+            @open-draft="handleOpenDraft"
             @sync-version="ontologyStore.syncVersion($event)"
             @rollback-version="ontologyStore.rollbackToVersion($event)"
           />
@@ -592,10 +574,14 @@ function handleJumpToIssue(issue: ValidationIssue): void {
           :status-hint="ontologyStore.copilotStatusHint"
           :live-steps="ontologyStore.copilotLiveSteps"
           :selected-table-count="workspace.selectedTables.length"
+          :draft-object-count="workspace.draft.objects.length"
+          :draft-link-count="workspace.draft.links.length"
+          :pending-proposal="ontologyStore.pendingProposal"
           :skills="workspace.skills"
           @send-turn="ontologyStore.sendCopilotTurn($event)"
           @cancel-turn="ontologyStore.cancelCopilotTurn()"
           @open-skills="openSkillsModal"
+          @accept-all-proposals="ontologyStore.resolveAllProposals('accept')"
         />
       </div>
 
@@ -603,6 +589,7 @@ function handleJumpToIssue(issue: ValidationIssue): void {
         v-if="showCatalogPicker"
         :selected-tables="workspace.selectedTables"
         :saving="ontologyStore.saving"
+        :mode="catalogPickerMode"
         @close="showCatalogPicker = false"
         @save="handleSaveCatalogScope"
       />
@@ -615,11 +602,6 @@ function handleJumpToIssue(issue: ValidationIssue): void {
         :error="skillsError"
         @close="showSkillsModal = false"
         @save="handleSaveSkills"
-      />
-
-      <DataAgentSettingsModal
-        v-if="showDataAgentSettings"
-        @close="showDataAgentSettings = false"
       />
 
       <PublishModal
@@ -761,39 +743,17 @@ function handleJumpToIssue(issue: ValidationIssue): void {
   color: var(--danger);
 }
 
+.icon-action.is-active {
+  border-color: #a5b4fc;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
 .studio-header__controls {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-}
-
-.layout-switch {
-  display: inline-flex;
-  padding: 3px;
-  border-radius: 10px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface-soft);
-}
-
-.layout-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.layout-btn.is-active {
-  background: var(--surface);
-  color: var(--accent-strong);
-  box-shadow: var(--shadow-xs);
 }
 
 .btn-outline {
@@ -839,20 +799,6 @@ function handleJumpToIssue(issue: ValidationIssue): void {
   color: var(--accent-strong);
 }
 
-.skills-count-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: #ffffff;
-  font-size: 10.5px;
-  font-weight: 700;
-}
-
 .studio-body {
   flex: 1;
   min-width: 0;
@@ -875,18 +821,8 @@ function handleJumpToIssue(issue: ValidationIssue): void {
 
 .studio-workspace.layout--canvas,
 .studio-workspace.layout--table,
-.studio-workspace.layout--bindings,
 .studio-workspace.layout--versions {
   grid-template-columns: 1fr;
-}
-
-.drift-count-pill {
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: var(--danger);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
 }
 
 .canvas-pane {

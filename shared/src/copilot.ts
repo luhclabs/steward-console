@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { ontologyProposalBatchSchema } from './proposals.js'
 
 export const CUSTOM_OPTION_ID = '__custom__'
-export const CUSTOM_OPTION_LABEL = '其他：自定义描述'
+export const CUSTOM_OPTION_LABEL = 'Other: Custom specification'
 
 export const questionOptionSchema = z.object({
   id: z.string().min(1),
@@ -142,7 +142,7 @@ export const copilotStreamEventSchema = z.discriminatedUnion('type', [
 export type CopilotStreamEvent = z.infer<typeof copilotStreamEventSchema>
 
 /**
- * Guarantees every Multiple-Choice Question Card ends with the custom free-text option `其他：自定义描述`.
+ * Guarantees every Multiple-Choice Question Card ends with the custom free-text option `Other: Custom specification`.
  */
 export function ensureCustomOption(q: MultipleChoiceQuestion): MultipleChoiceQuestion {
   const nonCustom = q.options.filter(
@@ -155,7 +155,7 @@ export function ensureCustomOption(q: MultipleChoiceQuestion): MultipleChoiceQue
       {
         id: CUSTOM_OPTION_ID,
         label: CUSTOM_OPTION_LABEL,
-        description: '输入自定义业务语义或绑定规则说明',
+        description: 'Enter custom business semantics or binding rules',
         recommended: false,
         isCustom: true,
       },

@@ -16,7 +16,7 @@ const navItems = computed(() => [
   },
   {
     key: 'agents',
-    label: 'Agents',
+    label: 'Ask Data',
     to: '/agents',
     icon: Bot,
   },

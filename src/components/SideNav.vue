@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Bot,
@@ -8,8 +8,11 @@ import {
   PanelLeftOpen,
   Plug,
   Plus,
+  Settings,
+  SlidersHorizontal,
   Users,
 } from 'lucide-vue-next'
+import DataAgentSettingsModal from '@/components/ontology/DataAgentSettingsModal.vue'
 import WorkspaceFormModal from '@/components/ontology/WorkspaceFormModal.vue'
 import { useOntologyStore } from '@/stores/ontology'
 import type { CreateWorkspaceInput } from '@shared'
@@ -70,6 +73,35 @@ const isConnectorsActive = computed(() => route.name === 'connectors')
 const showAddDomainModal = ref(false)
 const savingDomain = ref(false)
 const domainFormError = ref<string | null>(null)
+const showSettingsMenu = ref(false)
+const showDataAgentSettings = ref(false)
+const settingsMenuRef = ref<HTMLElement | null>(null)
+
+function handleOutsideClick(event: MouseEvent): void {
+  if (!showSettingsMenu.value) return
+  const target = event.target as Node | null
+  if (settingsMenuRef.value && target && !settingsMenuRef.value.contains(target)) {
+    showSettingsMenu.value = false
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('mousedown', handleOutsideClick)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('mousedown', handleOutsideClick)
+})
+
+function openDataAgentSettings(): void {
+  showSettingsMenu.value = false
+  showDataAgentSettings.value = true
+}
+
+function goOpenMetadataSettings(): void {
+  showSettingsMenu.value = false
+  void router.push('/openmetadata')
+}
 
 function openAddDomainModal(): void {
   if (collapsed.value) return
@@ -225,6 +257,55 @@ async function handleCreateDomain(input: CreateWorkspaceInput): Promise<void> {
       </template>
     </div>
 
+    <div ref="settingsMenuRef" class="side-nav__footer">
+      <div v-if="showSettingsMenu" class="settings-popover panel" role="menu" aria-label="Settings">
+        <p class="settings-popover__title">Settings</p>
+        <button
+          type="button"
+          class="settings-item"
+          role="menuitem"
+          @click="openDataAgentSettings"
+        >
+          <span class="settings-item__icon">
+            <SlidersHorizontal :size="14" />
+          </span>
+          <span class="settings-item__copy">
+            <strong>DataAgent Runtime</strong>
+            <small>Service URL, model &amp; plugins</small>
+          </span>
+        </button>
+        <button
+          type="button"
+          class="settings-item"
+          role="menuitem"
+          @click="goOpenMetadataSettings"
+        >
+          <span class="settings-item__icon settings-item__icon--om">
+            <Plug :size="14" />
+          </span>
+          <span class="settings-item__copy">
+            <strong>OpenMetadata</strong>
+            <small>Catalog URL &amp; Bot JWT</small>
+          </span>
+        </button>
+      </div>
+
+      <button
+        type="button"
+        class="nav-item settings-trigger"
+        :class="{ 'is-active': showSettingsMenu }"
+        :aria-expanded="showSettingsMenu"
+        :aria-label="collapsed ? 'Settings' : undefined"
+        :title="collapsed ? 'Settings' : 'Configure DataAgent & OpenMetadata'"
+        @click="showSettingsMenu = !showSettingsMenu"
+      >
+        <span class="nav-item__icon" aria-hidden="true">
+          <Settings :size="16" :stroke-width="2" />
+        </span>
+        <span class="nav-item__label">Settings</span>
+      </button>
+    </div>
+
     <WorkspaceFormModal
       v-if="showAddDomainModal"
       mode="create"
@@ -233,6 +314,11 @@ async function handleCreateDomain(input: CreateWorkspaceInput): Promise<void> {
       @close="closeAddDomainModal"
       @submit="handleCreateDomain"
     />
+
+    <DataAgentSettingsModal
+      v-if="showDataAgentSettings"
+      @close="showDataAgentSettings = false"
+    />
   </aside>
 </template>
 
@@ -240,15 +326,15 @@ async function handleCreateDomain(input: CreateWorkspaceInput): Promise<void> {
 .side-nav {
   --sidebar-expanded: 240px;
   --sidebar-collapsed: 68px;
+  position: relative;
   width: var(--sidebar-expanded);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  padding: 12px 10px 16px;
+  padding: 12px 10px 12px;
   background: linear-gradient(180deg, #ffffff 0%, #fbfcfe 100%);
   border-right: 1px solid var(--border);
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: visible;
   transition:
     width 0.24s cubic-bezier(0.4, 0, 0.2, 1),
     padding 0.24s cubic-bezier(0.4, 0, 0.2, 1);
@@ -314,6 +400,102 @@ async function handleCreateDomain(input: CreateWorkspaceInput): Promise<void> {
   flex-direction: column;
   gap: 14px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.side-nav__footer {
+  position: relative;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.settings-trigger {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  width: 224px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: 0 14px 32px -12px rgba(15, 23, 42, 0.22);
+}
+
+.settings-popover__title {
+  padding: 4px 8px 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+}
+
+.settings-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.settings-item:hover {
+  background: var(--surface-soft);
+}
+
+.settings-item__icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  flex-shrink: 0;
+}
+
+.settings-item__icon--om {
+  background: #ecfeff;
+  color: #0891b2;
+}
+
+.settings-item__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.settings-item__copy strong {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.settings-item__copy small {
+  font-size: 10.5px;
+  color: var(--text-muted);
 }
 
 .nav-section {
@@ -692,6 +874,19 @@ async function handleCreateDomain(input: CreateWorkspaceInput): Promise<void> {
 
   .side-nav__top {
     display: none;
+  }
+
+  .side-nav__footer {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+  }
+
+  .settings-popover {
+    top: calc(100% + 6px);
+    bottom: auto;
+    left: auto;
+    right: 0;
   }
 
   .side-nav__sections {
