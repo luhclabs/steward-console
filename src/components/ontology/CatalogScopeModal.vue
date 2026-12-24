@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   Check,
   ChevronDown,
@@ -21,10 +21,12 @@ import type { CatalogDomainNode, CatalogTableSummary } from '@shared'
 const props = withDefaults(
   defineProps<{
     selectedTables: string[]
+    primaryDomainFqn?: string | null
     saving?: boolean
     mode?: 'scope' | 'ai-draft'
   }>(),
   {
+    primaryDomainFqn: null,
     saving: false,
     mode: 'scope',
   },
@@ -35,16 +37,7 @@ const emit = defineEmits<{
   save: [selectedTables: string[]]
 }>()
 
-const omStore = useOpenMetadataStore()
-const picked = ref<Set<string>>(new Set(props.selectedTables))
-const query = ref('')
-const assetTypeFilter = ref<'all' | 'Table' | 'View'>('all')
-
-const selectedDomainFqn = ref<string | null>(null)
-
-const expandedDomains = ref<Set<string>>(new Set())
-const allCatalogTables = ref<CatalogTableSummary[]>([])
-const catalogIndexLoading = ref(false)
+type SelectionState = 'none' | 'partial' | 'all'
 
 interface FlatDomainRow {
   node: CatalogDomainNode
@@ -53,6 +46,56 @@ interface FlatDomainRow {
   expanded: boolean
   ancestors: CatalogDomainNode[]
 }
+
+interface DomainStats {
+  total: number
+  selected: number
+  state: SelectionState
+}
+
+interface DomainGroup {
+  key: string
+  domainFqn: string | null
+  name: string
+  parentPath: string
+  domainType: string | null
+  description: string
+  tables: CatalogTableSummary[]
+  selectedCount: number
+  totalCount: number
+  domainTotalCount: number
+  selectionState: SelectionState
+  isPrimary: boolean
+  isFilteredSubset: boolean
+}
+
+const UNASSIGNED_GROUP_KEY = '__unassigned__'
+
+const omStore = useOpenMetadataStore()
+const picked = ref<Set<string>>(new Set(props.selectedTables))
+const query = ref('')
+const appliedQuery = ref('')
+const assetTypeFilter = ref<'all' | 'Table' | 'View'>('all')
+
+const selectedDomainFqn = ref<string | null>(null)
+const expandedDomains = ref<Set<string>>(new Set())
+const expandedGroupKeys = ref<Set<string>>(new Set())
+const allCatalogTables = ref<CatalogTableSummary[]>([])
+const catalogIndexLoading = ref(false)
+
+const catalogIndexTables = computed<CatalogTableSummary[]>(() => {
+  if (allCatalogTables.value.length === 0) return omStore.tables
+  const map = new Map<string, CatalogTableSummary>()
+  for (const tbl of allCatalogTables.value) {
+    map.set(tbl.fullyQualifiedName, tbl)
+  }
+  for (const tbl of omStore.tables) {
+    if (!map.has(tbl.fullyQualifiedName)) {
+      map.set(tbl.fullyQualifiedName, tbl)
+    }
+  }
+  return Array.from(map.values())
+})
 
 const domainByFqn = computed(() => {
   const map = new Map<string, { node: CatalogDomainNode; path: CatalogDomainNode[] }>()
@@ -65,6 +108,18 @@ const domainByFqn = computed(() => {
   }
   walk(omStore.domains, [])
   return map
+})
+
+const orderedDomainFqns = computed<string[]>(() => {
+  const order: string[] = []
+  const walk = (nodes: CatalogDomainNode[]) => {
+    for (const n of nodes) {
+      order.push(n.fullyQualifiedName)
+      walk(n.children)
+    }
+  }
+  walk(omStore.domains)
+  return order
 })
 
 const visibleDomainRows = computed<FlatDomainRow[]>(() => {
@@ -90,19 +145,50 @@ function matchesDomainSubtree(tableDomainFqn: string | null | undefined, domainF
   return t === d || t.startsWith(`${d}.`)
 }
 
-function tablesInDomain(domainFqn: string): CatalogTableSummary[] {
-  return allCatalogTables.value.filter((t) => matchesDomainSubtree(t.domainFqn, domainFqn))
+function computeState(selected: number, total: number): SelectionState {
+  if (total === 0 || selected === 0) return 'none'
+  if (selected >= total) return 'all'
+  return 'partial'
 }
 
-function domainCounts(domainFqn: string): { total: number; selected: number } {
-  const list = tablesInDomain(domainFqn)
-  const selected = list.filter((t) => picked.value.has(t.fullyQualifiedName)).length
-  return { total: list.length, selected }
+function tablesInDomain(domainFqn: string): CatalogTableSummary[] {
+  return catalogIndexTables.value.filter((t) => matchesDomainSubtree(t.domainFqn, domainFqn))
 }
+
+const domainStatsByFqn = computed<Map<string, DomainStats>>(() => {
+  const map = new Map<string, DomainStats>()
+  for (const fqn of orderedDomainFqns.value) {
+    const list = tablesInDomain(fqn)
+    const selected = list.filter((t) => picked.value.has(t.fullyQualifiedName)).length
+    map.set(fqn, {
+      total: list.length,
+      selected,
+      state: computeState(selected, list.length),
+    })
+  }
+  return map
+})
+
+function domainStats(domainFqn: string): DomainStats {
+  return domainStatsByFqn.value.get(domainFqn) ?? { total: 0, selected: 0, state: 'none' }
+}
+
+const allCatalogSelectedCount = computed(() =>
+  catalogIndexTables.value.filter((t) => picked.value.has(t.fullyQualifiedName)).length,
+)
+
+const allCatalogState = computed<SelectionState>(() =>
+  computeState(allCatalogSelectedCount.value, catalogIndexTables.value.length),
+)
 
 const activeDomainMeta = computed(() => {
   if (!selectedDomainFqn.value) return null
   return domainByFqn.value.get(selectedDomainFqn.value) ?? null
+})
+
+const activeDomainStats = computed<DomainStats | null>(() => {
+  if (!selectedDomainFqn.value) return null
+  return domainStats(selectedDomainFqn.value)
 })
 
 const activeScopeLabel = computed(() => {
@@ -110,23 +196,168 @@ const activeScopeLabel = computed(() => {
   return 'All OpenMetadata Domains'
 })
 
-const filteredTables = computed(() => {
-  let list = omStore.tables
+const filteredTables = computed<CatalogTableSummary[]>(() => {
+  const map = new Map<string, CatalogTableSummary>()
+  for (const tbl of omStore.tables) {
+    map.set(tbl.fullyQualifiedName, tbl)
+  }
+
+  const q = appliedQuery.value.trim().toLowerCase()
+  if (q) {
+    for (const tbl of catalogIndexTables.value) {
+      if (selectedDomainFqn.value && !matchesDomainSubtree(tbl.domainFqn, selectedDomainFqn.value)) {
+        continue
+      }
+      const domMeta = tbl.domainFqn ? domainByFqn.value.get(tbl.domainFqn) : null
+      const domainHaystack = [
+        tbl.domainFqn ?? '',
+        tbl.domainName ?? '',
+        domMeta?.path.map((n) => n.name).join(' ') ?? '',
+        domMeta?.node.description ?? '',
+      ]
+        .join(' ')
+        .toLowerCase()
+      if (domainHaystack.includes(q)) {
+        map.set(tbl.fullyQualifiedName, tbl)
+      }
+    }
+  }
+
+  let list = Array.from(map.values())
   if (assetTypeFilter.value !== 'all') {
     list = list.filter((t) => t.tableType === assetTypeFilter.value)
   }
   return list
 })
 
-const pickedDomainCount = computed(() => {
-  const domains = new Set<string>()
-  for (const tbl of allCatalogTables.value) {
-    if (picked.value.has(tbl.fullyQualifiedName) && tbl.domainFqn) {
-      domains.add(tbl.domainFqn)
-    }
+const domainGroups = computed<DomainGroup[]>(() => {
+  const bucketMap = new Map<string, CatalogTableSummary[]>()
+  for (const tbl of filteredTables.value) {
+    const key = tbl.domainFqn ?? UNASSIGNED_GROUP_KEY
+    const bucket = bucketMap.get(key)
+    if (bucket) bucket.push(tbl)
+    else bucketMap.set(key, [tbl])
   }
-  return domains.size
+
+  const orderedKeys: string[] = []
+  for (const fqn of orderedDomainFqns.value) {
+    if (bucketMap.has(fqn)) orderedKeys.push(fqn)
+  }
+  for (const key of bucketMap.keys()) {
+    if (!orderedKeys.includes(key)) orderedKeys.push(key)
+  }
+
+  return orderedKeys.map((key) => {
+    const tables = bucketMap.get(key) ?? []
+    const isUnassigned = key === UNASSIGNED_GROUP_KEY
+    const domainFqn = isUnassigned ? null : key
+    const meta = domainFqn ? domainByFqn.value.get(domainFqn) : null
+    const parentPath =
+      meta && meta.path.length > 1
+        ? meta.path
+            .slice(0, -1)
+            .map((n) => n.name)
+            .join(' › ')
+        : ''
+    const selectedCount = tables.filter((t) => picked.value.has(t.fullyQualifiedName)).length
+    const totalCount = tables.length
+    const domainTotalCount = domainFqn
+      ? catalogIndexTables.value.filter((t) => t.domainFqn === domainFqn).length
+      : catalogIndexTables.value.filter((t) => !t.domainFqn).length
+
+    return {
+      key,
+      domainFqn,
+      name: isUnassigned
+        ? 'Unassigned Domain'
+        : (meta?.node.name ?? tables[0]?.domainName ?? domainFqn ?? 'Domain'),
+      parentPath,
+      domainType: meta?.node.domainType ?? null,
+      description:
+        meta?.node.description ??
+        (isUnassigned ? 'Datasets not currently assigned to an OpenMetadata domain.' : ''),
+      tables,
+      selectedCount,
+      totalCount,
+      domainTotalCount,
+      selectionState: computeState(selectedCount, totalCount),
+      isPrimary: Boolean(
+        props.primaryDomainFqn &&
+          domainFqn &&
+          (domainFqn.toLowerCase() === props.primaryDomainFqn.toLowerCase() ||
+            matchesDomainSubtree(domainFqn, props.primaryDomainFqn)),
+      ),
+      isFilteredSubset: domainTotalCount > totalCount,
+    }
+  })
 })
+
+const selectedDomainSummary = computed(() => {
+  const byDomain = new Map<string, { total: number; selected: number }>()
+  for (const tbl of catalogIndexTables.value) {
+    if (!tbl.domainFqn) continue
+    const entry = byDomain.get(tbl.domainFqn) ?? { total: 0, selected: 0 }
+    entry.total += 1
+    if (picked.value.has(tbl.fullyQualifiedName)) entry.selected += 1
+    byDomain.set(tbl.domainFqn, entry)
+  }
+
+  let full = 0
+  let partial = 0
+  for (const entry of byDomain.values()) {
+    if (entry.selected === 0) continue
+    if (entry.selected >= entry.total) full += 1
+    else partial += 1
+  }
+
+  return {
+    full,
+    partial,
+    total: full + partial,
+  }
+})
+
+const allGroupsExpanded = computed(
+  () =>
+    domainGroups.value.length > 0 &&
+    domainGroups.value.every((g) => expandedGroupKeys.value.has(g.key)),
+)
+
+function isGroupExpanded(key: string): boolean {
+  return expandedGroupKeys.value.has(key)
+}
+
+function toggleGroupExpanded(key: string): void {
+  const next = new Set(expandedGroupKeys.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedGroupKeys.value = next
+}
+
+function toggleExpandAllGroups(): void {
+  if (allGroupsExpanded.value) {
+    expandedGroupKeys.value = new Set()
+  } else {
+    expandedGroupKeys.value = new Set(domainGroups.value.map((g) => g.key))
+  }
+}
+
+function syncDefaultExpandedGroups(): void {
+  if (
+    appliedQuery.value.trim().length > 0 ||
+    assetTypeFilter.value !== 'all' ||
+    domainGroups.value.length === 1
+  ) {
+    expandedGroupKeys.value = new Set(domainGroups.value.map((g) => g.key))
+  } else {
+    expandedGroupKeys.value = new Set()
+  }
+}
+
+function isPrimaryDomainNode(domainFqn: string): boolean {
+  if (!props.primaryDomainFqn) return false
+  return domainFqn.toLowerCase() === props.primaryDomainFqn.toLowerCase()
+}
 
 function toggleExpandDomain(fqn: string): void {
   const next = new Set(expandedDomains.value)
@@ -168,6 +399,39 @@ function toggleDomainSelection(domainFqn: string): void {
   picked.value = next
 }
 
+function toggleAllCatalogSelection(): void {
+  if (catalogIndexTables.value.length === 0) return
+  if (allCatalogState.value === 'all') {
+    picked.value = new Set()
+    return
+  }
+  const next = new Set(picked.value)
+  for (const tbl of catalogIndexTables.value) {
+    next.add(tbl.fullyQualifiedName)
+  }
+  picked.value = next
+}
+
+function toggleGroupSelection(group: DomainGroup): void {
+  if (group.tables.length === 0) return
+  const allSelected = group.tables.every((t) => picked.value.has(t.fullyQualifiedName))
+  const next = new Set(picked.value)
+  for (const tbl of group.tables) {
+    if (allSelected) next.delete(tbl.fullyQualifiedName)
+    else next.add(tbl.fullyQualifiedName)
+  }
+  picked.value = next
+}
+
+function selectGroupTables(group: DomainGroup, select: boolean): void {
+  const next = new Set(picked.value)
+  for (const tbl of group.tables) {
+    if (select) next.add(tbl.fullyQualifiedName)
+    else next.delete(tbl.fullyQualifiedName)
+  }
+  picked.value = next
+}
+
 function selectAllVisible(): void {
   const next = new Set(picked.value)
   for (const tbl of filteredTables.value) next.add(tbl.fullyQualifiedName)
@@ -179,11 +443,18 @@ function clearSelection(): void {
 }
 
 async function runSearch(): Promise<void> {
+  appliedQuery.value = query.value.trim()
   await omStore.searchTables({
-    q: query.value.trim() || undefined,
+    q: appliedQuery.value || undefined,
     domain: selectedDomainFqn.value || undefined,
     limit: 200,
   })
+  syncDefaultExpandedGroups()
+}
+
+function clearSearch(): void {
+  query.value = ''
+  void runSearch()
 }
 
 function clearTreeFilters(): void {
@@ -194,15 +465,6 @@ function clearTreeFilters(): void {
 function pickDomain(domainFqn: string): void {
   selectedDomainFqn.value = domainFqn
   void runSearch()
-}
-
-function formatDomainPath(domainFqn: string | null): string {
-  if (!domainFqn) return ''
-  const entry = domainByFqn.value.get(domainFqn)
-  if (entry) {
-    return entry.path.map((n) => n.name).join(' › ')
-  }
-  return domainFqn.replace(/\./g, ' › ')
 }
 
 function domainTypeBadgeClass(domainType: string): string {
@@ -216,6 +478,10 @@ function handleSave(): void {
   emit('save', Array.from(picked.value))
 }
 
+watch(assetTypeFilter, () => {
+  syncDefaultExpandedGroups()
+})
+
 onMounted(async () => {
   await omStore.loadConfig()
   if (omStore.config?.configured) {
@@ -228,6 +494,7 @@ onMounted(async () => {
       ])
       allCatalogTables.value = fullList.items
       expandAllDomains(omStore.domains)
+      syncDefaultExpandedGroups()
     } finally {
       catalogIndexLoading.value = false
     }
@@ -242,17 +509,25 @@ onMounted(async () => {
         <header class="picker-head">
           <div>
             <p class="eyebrow">
-              {{ mode === 'ai-draft' ? 'Schema Inferring · OpenMetadata Catalog' : 'OpenMetadata Catalog Scope' }}
+              {{
+                mode === 'ai-draft'
+                  ? 'Schema Inferring · OpenMetadata Domains'
+                  : 'OpenMetadata Catalog Scope'
+              }}
             </p>
             <h2>
               {{
                 mode === 'ai-draft'
-                  ? 'Select Datasets for Schema Inferring'
-                  : 'Select Tables & Views Across Domains'
+                  ? 'Select Domains & Datasets for Schema Inferring'
+                  : 'Select Domains & Datasets'
               }}
             </h2>
+            <p class="picker-sub">
+              Check domains to include all their datasets, or expand any domain to fine-tune individual
+              tables and views.
+            </p>
           </div>
-          <button type="button" class="close-btn" @click="emit('close')">
+          <button type="button" class="close-btn" aria-label="Close modal" @click="emit('close')">
             <X :size="16" />
           </button>
         </header>
@@ -263,28 +538,52 @@ onMounted(async () => {
         </div>
 
         <div v-else class="picker-split">
-          <!-- Left Pane: OpenMetadata Domain Hierarchy Tree -->
+          <!-- Left Pane: Domain Hierarchy Tree with Tri-State Domain Selection -->
           <aside class="picker-tree" aria-label="OpenMetadata Domain Hierarchy">
             <div class="tree-tabs">
               <div class="tree-tab is-active">
                 <Globe :size="13" />
                 Domains
               </div>
+              <span class="tree-tabs__hint">Check to select</span>
             </div>
 
             <div class="tree-scroll">
-              <button
-                type="button"
+              <div
                 class="tree-row tree-row--root"
-                :class="{ 'is-active': !selectedDomainFqn }"
+                :class="{
+                  'is-active': !selectedDomainFqn,
+                  'is-selected-all': allCatalogState === 'all',
+                  'is-selected-partial': allCatalogState === 'partial',
+                }"
                 @click="clearTreeFilters"
               >
+                <input
+                  type="checkbox"
+                  class="tri-checkbox"
+                  :checked="allCatalogState === 'all'"
+                  :indeterminate.prop="allCatalogState === 'partial'"
+                  :disabled="catalogIndexTables.length === 0"
+                  aria-label="Select all catalog domains"
+                  @click.stop
+                  @change="toggleAllCatalogSelection"
+                />
                 <Layers :size="13" class="tree-icon" />
-                <span class="tree-name">All Catalog Assets</span>
-                <span class="tree-count" :class="{ 'has-picked': picked.size > 0 }">
-                  {{ picked.size > 0 ? `${picked.size}/` : '' }}{{ allCatalogTables.length }}
+                <span class="tree-name">All Domains</span>
+                <span
+                  class="tree-count"
+                  :class="{
+                    'has-picked': allCatalogState === 'partial',
+                    'is-all-picked': allCatalogState === 'all',
+                  }"
+                >
+                  {{
+                    allCatalogSelectedCount > 0
+                      ? `${allCatalogSelectedCount}/${catalogIndexTables.length}`
+                      : catalogIndexTables.length
+                  }}
                 </span>
-              </button>
+              </div>
 
               <div v-if="omStore.treeLoading && omStore.domains.length === 0" class="tree-loading">
                 <Loader2 :size="14" class="spin" />
@@ -304,8 +603,11 @@ onMounted(async () => {
                     :class="{
                       'is-active': selectedDomainFqn === row.node.fullyQualifiedName,
                       'is-parent': row.hasChildren,
+                      'is-selected-all': domainStats(row.node.fullyQualifiedName).state === 'all',
+                      'is-selected-partial':
+                        domainStats(row.node.fullyQualifiedName).state === 'partial',
                     }"
-                    :style="{ paddingLeft: `${8 + row.depth * 16}px` }"
+                    :style="{ paddingLeft: `${8 + row.depth * 14}px` }"
                     @click="pickDomain(row.node.fullyQualifiedName)"
                   >
                     <button
@@ -320,6 +622,19 @@ onMounted(async () => {
                     </button>
                     <span v-else class="chevron-spacer"></span>
 
+                    <input
+                      type="checkbox"
+                      class="tri-checkbox"
+                      :checked="domainStats(row.node.fullyQualifiedName).state === 'all'"
+                      :indeterminate.prop="
+                        domainStats(row.node.fullyQualifiedName).state === 'partial'
+                      "
+                      :disabled="domainStats(row.node.fullyQualifiedName).total === 0"
+                      :aria-label="`Select domain ${row.node.name}`"
+                      @click.stop
+                      @change="toggleDomainSelection(row.node.fullyQualifiedName)"
+                    />
+
                     <Globe
                       :size="13"
                       class="tree-icon"
@@ -330,29 +645,34 @@ onMounted(async () => {
                       <span class="tree-name" :title="row.node.fullyQualifiedName">
                         {{ row.node.name }}
                       </span>
-                      <span
-                        class="dtype-tag"
-                        :class="domainTypeBadgeClass(row.node.domainType)"
-                      >
-                        {{ row.node.domainType }}
-                      </span>
+                      <div class="tree-badges">
+                        <span
+                          class="dtype-tag"
+                          :class="domainTypeBadgeClass(row.node.domainType)"
+                        >
+                          {{ row.node.domainType }}
+                        </span>
+                        <span
+                          v-if="isPrimaryDomainNode(row.node.fullyQualifiedName)"
+                          class="primary-tag"
+                        >
+                          Primary
+                        </span>
+                      </div>
                     </div>
 
                     <span
                       class="tree-count"
                       :class="{
-                        'has-picked': domainCounts(row.node.fullyQualifiedName).selected > 0,
-                        'is-all-picked':
-                          domainCounts(row.node.fullyQualifiedName).total > 0 &&
-                          domainCounts(row.node.fullyQualifiedName).selected ===
-                            domainCounts(row.node.fullyQualifiedName).total,
+                        'has-picked': domainStats(row.node.fullyQualifiedName).state === 'partial',
+                        'is-all-picked': domainStats(row.node.fullyQualifiedName).state === 'all',
                       }"
-                      :title="`${domainCounts(row.node.fullyQualifiedName).selected} of ${domainCounts(row.node.fullyQualifiedName).total} datasets selected`"
+                      :title="`${domainStats(row.node.fullyQualifiedName).selected} of ${domainStats(row.node.fullyQualifiedName).total} datasets selected`"
                     >
                       {{
-                        domainCounts(row.node.fullyQualifiedName).selected > 0
-                          ? `${domainCounts(row.node.fullyQualifiedName).selected}/${domainCounts(row.node.fullyQualifiedName).total}`
-                          : domainCounts(row.node.fullyQualifiedName).total
+                        domainStats(row.node.fullyQualifiedName).selected > 0
+                          ? `${domainStats(row.node.fullyQualifiedName).selected}/${domainStats(row.node.fullyQualifiedName).total}`
+                          : domainStats(row.node.fullyQualifiedName).total
                       }}
                     </span>
                   </div>
@@ -361,14 +681,14 @@ onMounted(async () => {
             </div>
           </aside>
 
-          <!-- Right Pane: Domain Context Banner + Search + Dataset List -->
+          <!-- Right Pane: Domain Context Banner + Search + Domain-Grouped Dataset Cards -->
           <section class="picker-main">
             <!-- Active Domain Breadcrumb & Hierarchy Context -->
-            <div v-if="activeDomainMeta" class="domain-banner">
+            <div v-if="activeDomainMeta && activeDomainStats" class="domain-banner">
               <div class="domain-banner__info">
                 <nav class="breadcrumb" aria-label="Domain hierarchy breadcrumb">
                   <button type="button" class="crumb-btn" @click="clearTreeFilters">
-                    OpenMetadata
+                    All Domains
                   </button>
                   <template v-for="(seg, idx) in activeDomainMeta.path" :key="seg.id">
                     <ChevronRight :size="12" class="crumb-sep" />
@@ -392,6 +712,12 @@ onMounted(async () => {
                   >
                     {{ activeDomainMeta.node.domainType }}
                   </span>
+                  <span
+                    v-if="isPrimaryDomainNode(activeDomainMeta.node.fullyQualifiedName)"
+                    class="primary-tag"
+                  >
+                    Workspace Domain
+                  </span>
                 </div>
                 <p v-if="activeDomainMeta.node.description" class="domain-banner__desc">
                   {{ activeDomainMeta.node.description }}
@@ -405,30 +731,46 @@ onMounted(async () => {
                     :key="child.id"
                     type="button"
                     class="subdomain-pill"
+                    :class="{
+                      'is-all': domainStats(child.fullyQualifiedName).state === 'all',
+                      'is-partial': domainStats(child.fullyQualifiedName).state === 'partial',
+                    }"
                     @click="pickDomain(child.fullyQualifiedName)"
                   >
                     <Globe :size="10" />
                     {{ child.name }}
                     <span class="subdomain-pill__count">
-                      ({{ domainCounts(child.fullyQualifiedName).total }})
+                      {{
+                        domainStats(child.fullyQualifiedName).selected > 0
+                          ? `${domainStats(child.fullyQualifiedName).selected}/${domainStats(child.fullyQualifiedName).total}`
+                          : domainStats(child.fullyQualifiedName).total
+                      }}
                     </span>
                   </button>
                 </div>
               </div>
 
-              <button
-                type="button"
-                class="domain-toggle-btn"
-                @click="toggleDomainSelection(activeDomainMeta.node.fullyQualifiedName)"
-              >
-                {{
-                  domainCounts(activeDomainMeta.node.fullyQualifiedName).total > 0 &&
-                  domainCounts(activeDomainMeta.node.fullyQualifiedName).selected ===
-                    domainCounts(activeDomainMeta.node.fullyQualifiedName).total
-                    ? 'Deselect Domain'
-                    : `Select Domain (${domainCounts(activeDomainMeta.node.fullyQualifiedName).total})`
-                }}
-              </button>
+              <div class="domain-banner__actions">
+                <button
+                  type="button"
+                  class="domain-toggle-btn"
+                  :class="{ 'is-all': activeDomainStats.state === 'all' }"
+                  :disabled="activeDomainStats.total === 0"
+                  @click="toggleDomainSelection(activeDomainMeta.node.fullyQualifiedName)"
+                >
+                  <Check v-if="activeDomainStats.state === 'all'" :size="13" />
+                  {{
+                    activeDomainStats.state === 'all'
+                      ? `Deselect Domain (${activeDomainStats.total})`
+                      : activeDomainStats.state === 'partial'
+                        ? `Select All in Domain (${activeDomainStats.total})`
+                        : `Select Entire Domain (${activeDomainStats.total})`
+                  }}
+                </button>
+                <span v-if="activeDomainStats.state === 'partial'" class="domain-banner__partial-note">
+                  {{ activeDomainStats.selected }} of {{ activeDomainStats.total }} selected
+                </span>
+              </div>
             </div>
 
             <!-- Search & Asset Type Toolbar -->
@@ -437,9 +779,18 @@ onMounted(async () => {
                 <Search :size="14" />
                 <input
                   v-model="query"
-                  placeholder="Search datasets by table name, FQN, description, or tag…"
+                  placeholder="Search domains or datasets by name, FQN, description, or tag…"
                   @keydown.enter.prevent="runSearch"
                 />
+                <button
+                  v-if="query.length > 0"
+                  type="button"
+                  class="search-clear-btn"
+                  aria-label="Clear search"
+                  @click="clearSearch"
+                >
+                  <X :size="12" />
+                </button>
               </div>
 
               <div class="type-filter" role="group" aria-label="Filter asset type">
@@ -473,52 +824,187 @@ onMounted(async () => {
             </div>
 
             <div class="list-status-bar">
-              <span>{{ activeScopeLabel }}</span>
-              <span class="scope-count-chip">{{ filteredTables.length }} dataset(s) shown</span>
+              <div class="list-status-bar__left">
+                <span>{{ activeScopeLabel }}</span>
+                <span class="scope-count-chip">
+                  {{ domainGroups.length }} {{ domainGroups.length === 1 ? 'domain' : 'domains' }} ·
+                  {{ filteredTables.length }} dataset(s)
+                </span>
+              </div>
+
+              <button
+                v-if="domainGroups.length > 0"
+                type="button"
+                class="expand-all-btn"
+                @click="toggleExpandAllGroups"
+              >
+                <ChevronDown v-if="allGroupsExpanded" :size="13" />
+                <ChevronRight v-else :size="13" />
+                {{ allGroupsExpanded ? 'Collapse datasets' : 'Expand all datasets' }}
+              </button>
             </div>
 
-            <!-- Dataset Checklist -->
+            <!-- Domain-Grouped Cards with Collapsible Fine-Grained Dataset Checklists -->
             <div class="picker-body">
-              <div v-if="omStore.tablesLoading && omStore.tables.length === 0" class="picker-state">
-                <Loader2 :size="18" class="spin" />
-                <p>Loading catalog datasets…</p>
-              </div>
-              <div v-else-if="filteredTables.length === 0" class="picker-state">
-                <p>No datasets match this domain or search filter.</p>
-              </div>
-              <label
-                v-for="tbl in filteredTables"
-                :key="tbl.fullyQualifiedName"
-                class="table-opt"
-                :class="{ 'is-checked': picked.has(tbl.fullyQualifiedName) }"
+              <div
+                v-if="(omStore.tablesLoading || catalogIndexLoading) && omStore.tables.length === 0"
+                class="picker-state"
               >
-                <input
-                  type="checkbox"
-                  :checked="picked.has(tbl.fullyQualifiedName)"
-                  @change="toggleTable(tbl.fullyQualifiedName)"
-                />
-                <div class="table-opt__info">
-                  <div class="table-opt__top">
-                    <component :is="tbl.tableType === 'View' ? Eye : Table2" :size="13" class="tbl-icon" />
-                    <strong>{{ tbl.name }}</strong>
-                    <span class="pill">{{ tbl.tableType }}</span>
-                    <span class="pill">{{ tbl.columnCount }} cols</span>
-                    <span v-if="tbl.domainFqn" class="pill pill--domain">
-                      <Globe :size="10" /> {{ formatDomainPath(tbl.domainFqn) }}
-                    </span>
-                    <span
-                      v-for="tag in tbl.tags.slice(0, 2)"
-                      :key="tag.tagFQN"
-                      class="pill"
-                      :class="tag.source === 'Glossary' ? 'pill--glossary' : 'pill--tag'"
-                    >
-                      {{ tag.tagFQN }}
-                    </span>
+                <Loader2 :size="18" class="spin" />
+                <p>Loading catalog domains & datasets…</p>
+              </div>
+              <div v-else-if="domainGroups.length === 0" class="picker-state">
+                <p>No domains or datasets match the current filter.</p>
+              </div>
+
+              <div
+                v-for="group in domainGroups"
+                :key="group.key"
+                class="domain-group"
+                :class="{
+                  'is-all': group.selectionState === 'all',
+                  'is-partial': group.selectionState === 'partial',
+                  'is-expanded': isGroupExpanded(group.key),
+                }"
+              >
+                <div class="domain-group__head" @click="toggleGroupExpanded(group.key)">
+                  <input
+                    type="checkbox"
+                    class="tri-checkbox tri-checkbox--lg"
+                    :checked="group.selectionState === 'all'"
+                    :indeterminate.prop="group.selectionState === 'partial'"
+                    :aria-label="`Select all datasets in ${group.name}`"
+                    @click.stop
+                    @change="toggleGroupSelection(group)"
+                  />
+
+                  <div class="domain-group__identity">
+                    <div class="domain-group__title-line">
+                      <Globe :size="14" class="domain-group__icon" />
+                      <span v-if="group.parentPath" class="domain-group__parent">
+                        {{ group.parentPath }} ›
+                      </span>
+                      <strong class="domain-group__name">{{ group.name }}</strong>
+                      <span
+                        v-if="group.domainType"
+                        class="dtype-tag"
+                        :class="domainTypeBadgeClass(group.domainType)"
+                      >
+                        {{ group.domainType }}
+                      </span>
+                      <span v-if="group.isPrimary" class="primary-tag">Primary</span>
+                    </div>
+                    <p v-if="group.description" class="domain-group__desc">
+                      {{ group.description }}
+                    </p>
                   </div>
-                  <code>{{ tbl.fullyQualifiedName }}</code>
-                  <p v-if="tbl.description" class="table-opt__desc">{{ tbl.description }}</p>
+
+                  <div class="domain-group__right">
+                    <span
+                      class="domain-state-pill"
+                      :class="`domain-state-pill--${group.selectionState}`"
+                    >
+                      <Check v-if="group.selectionState === 'all'" :size="11" />
+                      <template v-if="group.selectionState === 'all'">
+                        All {{ group.totalCount }} selected
+                      </template>
+                      <template v-else-if="group.selectionState === 'partial'">
+                        Custom · {{ group.selectedCount }}/{{ group.totalCount }}
+                      </template>
+                      <template v-else>0/{{ group.totalCount }}</template>
+                    </span>
+
+                    <button
+                      type="button"
+                      class="domain-expand-btn"
+                      :aria-expanded="isGroupExpanded(group.key)"
+                      :aria-label="
+                        isGroupExpanded(group.key)
+                          ? `Collapse datasets in ${group.name}`
+                          : `Expand datasets in ${group.name}`
+                      "
+                      @click.stop="toggleGroupExpanded(group.key)"
+                    >
+                      <ChevronDown v-if="isGroupExpanded(group.key)" :size="14" />
+                      <ChevronRight v-else :size="14" />
+                      <span>
+                        {{ group.totalCount }} {{ group.totalCount === 1 ? 'dataset' : 'datasets' }}
+                      </span>
+                    </button>
+                  </div>
                 </div>
-              </label>
+
+                <!-- Fine-Grained Dataset Selection Panel -->
+                <div v-if="isGroupExpanded(group.key)" class="domain-group__datasets">
+                  <div class="domain-group__subbar">
+                    <span class="domain-group__subbar-hint">
+                      <template v-if="group.isFilteredSubset">
+                        Showing {{ group.totalCount }} matching dataset(s) of
+                        {{ group.domainTotalCount }} in this domain
+                      </template>
+                      <template v-else>
+                        Fine-grained selection — toggle individual datasets in {{ group.name }}
+                      </template>
+                    </span>
+                    <div class="domain-group__subbar-actions">
+                      <button
+                        v-if="group.selectionState !== 'all'"
+                        type="button"
+                        class="link-action"
+                        @click="selectGroupTables(group, true)"
+                      >
+                        Select all ({{ group.totalCount }})
+                      </button>
+                      <button
+                        v-if="group.selectedCount > 0"
+                        type="button"
+                        class="link-action link-action--muted"
+                        @click="selectGroupTables(group, false)"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="domain-group__list">
+                    <label
+                      v-for="tbl in group.tables"
+                      :key="tbl.fullyQualifiedName"
+                      class="table-opt"
+                      :class="{ 'is-checked': picked.has(tbl.fullyQualifiedName) }"
+                    >
+                      <input
+                        type="checkbox"
+                        class="tri-checkbox"
+                        :checked="picked.has(tbl.fullyQualifiedName)"
+                        @change="toggleTable(tbl.fullyQualifiedName)"
+                      />
+                      <div class="table-opt__info">
+                        <div class="table-opt__top">
+                          <component
+                            :is="tbl.tableType === 'View' ? Eye : Table2"
+                            :size="13"
+                            class="tbl-icon"
+                          />
+                          <strong>{{ tbl.name }}</strong>
+                          <span class="pill">{{ tbl.tableType }}</span>
+                          <span class="pill">{{ tbl.columnCount }} cols</span>
+                          <span
+                            v-for="tag in tbl.tags.slice(0, 2)"
+                            :key="tag.tagFQN"
+                            class="pill"
+                            :class="tag.source === 'Glossary' ? 'pill--glossary' : 'pill--tag'"
+                          >
+                            {{ tag.tagFQN }}
+                          </span>
+                        </div>
+                        <code>{{ tbl.fullyQualifiedName }}</code>
+                        <p v-if="tbl.description" class="table-opt__desc">{{ tbl.description }}</p>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+              </div>
             </div>
           </section>
         </div>
@@ -526,12 +1012,17 @@ onMounted(async () => {
         <footer class="picker-foot">
           <div class="picked-meta">
             <span class="picked-summary">
+              <template v-if="selectedDomainSummary.total > 0">
+                <strong>{{ selectedDomainSummary.total }}</strong>
+                {{ selectedDomainSummary.total === 1 ? 'domain' : 'domains' }}
+                <span v-if="selectedDomainSummary.partial > 0" class="domain-coverage">
+                  ({{ selectedDomainSummary.full }} full, {{ selectedDomainSummary.partial }} custom)
+                </span>
+                <span class="summary-sep">·</span>
+              </template>
               <strong>{{ picked.size }}</strong> dataset(s) selected
-              <span v-if="pickedDomainCount > 0" class="domain-coverage">
-                across {{ pickedDomainCount }} sub-domain(s)
-              </span>
               <strong v-if="picked.size > 25" class="cluster-hint">
-                (&gt;25 tables: Modeling Chat will cluster automatically)
+                (&gt;25 tables: Top-down refine will cluster automatically)
               </strong>
             </span>
             <div v-if="filteredTables.length > 0" class="quick-select-actions">
@@ -584,8 +1075,8 @@ onMounted(async () => {
 }
 
 .picker-modal {
-  width: min(980px, 95vw);
-  height: min(82vh, 720px);
+  width: min(1040px, 95vw);
+  height: min(84vh, 740px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -595,6 +1086,7 @@ onMounted(async () => {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  gap: 12px;
   padding: 14px 18px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -603,6 +1095,12 @@ onMounted(async () => {
 .picker-head h2 {
   font-size: 16px;
   font-weight: 700;
+}
+
+.picker-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .close-btn {
@@ -636,7 +1134,28 @@ onMounted(async () => {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 295px minmax(0, 1fr);
+  grid-template-columns: 320px minmax(0, 1fr);
+}
+
+/* Shared Tri-State Checkbox */
+.tri-checkbox {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tri-checkbox--lg {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+
+.tri-checkbox:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* Left Domain & Hierarchy Tree */
@@ -651,6 +1170,7 @@ onMounted(async () => {
 .tree-tabs {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-soft);
@@ -675,6 +1195,12 @@ onMounted(async () => {
   border-color: var(--border-strong);
   color: var(--accent-strong);
   box-shadow: var(--shadow-xs);
+}
+
+.tree-tabs__hint {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-subtle);
 }
 
 .tree-scroll {
@@ -720,6 +1246,10 @@ onMounted(async () => {
   color: var(--text);
 }
 
+.tree-row.is-selected-all:not(.is-active) {
+  background: rgba(236, 253, 245, 0.55);
+}
+
 .tree-row.is-active {
   background: var(--accent-soft);
   border-color: #c7d2fe;
@@ -731,15 +1261,11 @@ onMounted(async () => {
   font-weight: 650;
 }
 
-.tree-row--svc {
-  font-weight: 650;
-}
-
 .chevron-btn {
   display: inline-grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border: none;
   border-radius: 4px;
   background: transparent;
@@ -753,7 +1279,7 @@ onMounted(async () => {
 }
 
 .chevron-spacer {
-  width: 18px;
+  width: 16px;
   flex-shrink: 0;
 }
 
@@ -775,7 +1301,7 @@ onMounted(async () => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .tree-name {
@@ -784,6 +1310,13 @@ onMounted(async () => {
   white-space: nowrap;
   font-weight: 600;
   line-height: 1.25;
+}
+
+.tree-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 
 .dtype-tag {
@@ -811,6 +1344,16 @@ onMounted(async () => {
   color: #92400e;
 }
 
+.primary-tag {
+  display: inline-flex;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #e0e7ff;
+  color: #3730a3;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
 .tree-count {
   margin-left: auto;
   padding: 1px 6px;
@@ -831,20 +1374,6 @@ onMounted(async () => {
 .tree-count.is-all-picked {
   background: #d1fae5;
   color: #047857;
-}
-
-.svc-group {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin-bottom: 4px;
-}
-
-.svc-type {
-  margin-left: auto;
-  font-size: 10px;
-  color: var(--text-muted);
-  font-weight: 500;
 }
 
 /* Right Main Pane */
@@ -947,7 +1476,7 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border: 1px solid #c7d2fe;
   border-radius: var(--radius-pill);
   background: #ffffff;
@@ -961,15 +1490,38 @@ onMounted(async () => {
   background: var(--accent-soft);
 }
 
+.subdomain-pill.is-all {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.subdomain-pill.is-partial {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
 .subdomain-pill__count {
-  color: var(--text-muted);
-  font-weight: 500;
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.domain-banner__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .domain-toggle-btn {
-  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   height: 30px;
-  padding: 0 10px;
+  padding: 0 11px;
   border: 1px solid #c7d2fe;
   border-radius: 8px;
   background: #ffffff;
@@ -979,8 +1531,20 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
-.domain-toggle-btn:hover {
+.domain-toggle-btn:hover:not(:disabled) {
   background: var(--accent-soft);
+}
+
+.domain-toggle-btn.is-all {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.domain-banner__partial-note {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #1d4ed8;
 }
 
 .picker-toolbar {
@@ -1010,6 +1574,22 @@ onMounted(async () => {
   border: none;
   outline: none;
   font-size: 12.5px;
+}
+
+.search-clear-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
+.search-clear-btn:hover {
+  background: var(--border-strong);
+  color: var(--text);
 }
 
 .type-filter {
@@ -1050,12 +1630,20 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding: 6px 16px;
   border-bottom: 1px solid var(--border);
   font-size: 11.5px;
   font-weight: 600;
   color: var(--text-muted);
   flex-shrink: 0;
+}
+
+.list-status-bar__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .scope-count-chip {
@@ -1066,13 +1654,32 @@ onMounted(async () => {
   font-size: 10.5px;
 }
 
+.expand-all-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.expand-all-btn:hover {
+  border-color: #c7d2fe;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
 .picker-body {
   flex: 1;
   overflow-y: auto;
-  padding: 10px 16px;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
 
 .picker-state {
@@ -1084,13 +1691,193 @@ onMounted(async () => {
   color: var(--text-muted);
 }
 
+/* Domain-First Collapsible Cards */
+.domain-group {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.domain-group:hover {
+  border-color: #c7d2fe;
+}
+
+.domain-group.is-all {
+  border-color: #86efac;
+  box-shadow: 0 1px 3px rgba(5, 150, 105, 0.06);
+}
+
+.domain-group.is-partial {
+  border-color: #a5b4fc;
+  box-shadow: 0 1px 3px rgba(79, 70, 229, 0.07);
+}
+
+.domain-group__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  cursor: pointer;
+  background: #fff;
+  transition: background 0.14s ease;
+}
+
+.domain-group.is-all > .domain-group__head {
+  background: linear-gradient(90deg, rgba(236, 253, 245, 0.72) 0%, #ffffff 70%);
+}
+
+.domain-group.is-partial > .domain-group__head {
+  background: linear-gradient(90deg, rgba(238, 242, 255, 0.78) 0%, #ffffff 70%);
+}
+
+.domain-group__head:hover {
+  background: #f8faff;
+}
+
+.domain-group__identity {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.domain-group__title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.domain-group__icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.domain-group.is-all .domain-group__icon {
+  color: var(--success);
+}
+
+.domain-group__parent {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.domain-group__name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.domain-group__desc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.domain-group__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.domain-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.domain-state-pill--all {
+  background: #d1fae5;
+  color: #047857;
+}
+
+.domain-state-pill--partial {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.domain-state-pill--none {
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
+.domain-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.domain-expand-btn:hover {
+  border-color: #c7d2fe;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.domain-group__datasets {
+  border-top: 1px solid var(--border);
+  background: #fafbfe;
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.domain-group__subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 2px;
+}
+
+.domain-group__subbar-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.domain-group__subbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.domain-group__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .table-opt {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 9px 11px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 9px;
   cursor: pointer;
   background: #fff;
   transition: border-color 0.14s ease, background 0.14s ease;
@@ -1145,14 +1932,6 @@ onMounted(async () => {
   color: var(--text-secondary);
 }
 
-.pill--domain {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  background: #eef2ff;
-  color: #4338ca;
-}
-
 .pill--glossary {
   background: #ecfeff;
   color: #0e7490;
@@ -1192,6 +1971,11 @@ onMounted(async () => {
   font-size: 12px;
 }
 
+.summary-sep {
+  margin: 0 6px;
+  color: var(--text-subtle);
+}
+
 .quick-select-actions {
   display: inline-flex;
   align-items: center;
@@ -1206,6 +1990,10 @@ onMounted(async () => {
   font-size: 11.5px;
   font-weight: 650;
   cursor: pointer;
+}
+
+.link-action--muted {
+  color: var(--text-muted);
 }
 
 .link-action:hover {
@@ -1228,7 +2016,7 @@ onMounted(async () => {
   }
 
   .picker-tree {
-    max-height: 200px;
+    max-height: 220px;
     border-right: none;
     border-bottom: 1px solid var(--border);
   }

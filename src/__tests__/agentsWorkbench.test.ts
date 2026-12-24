@@ -137,12 +137,22 @@ describe('Agents Evaluation Workbench — Sessions & 7-Stage NL2SQL Workflow', (
     )
     expect(wrapper.find('.session-bar .ver-pill').text().trim()).toBe('Draft')
 
-    // Run a query inside the newly created session and verify all 7 stages start collapsed
+    // Run a query inside the newly created session:
+    // Stage Pipeline stays collapsed by default, while the Dry Run execution result table is shown immediately
     await wrapper.find('.composer-input').setValue(
       'Show total suspicious transaction volume USD and alert count for high-risk customers',
     )
     await wrapper.find('.composer').trigger('submit')
     await new Promise((r) => setTimeout(r, 2400))
+    await flushPromises()
+
+    expect(wrapper.find('.trace-stages').exists()).toBe(false)
+    expect(wrapper.find('.result-panel--success').exists()).toBe(true)
+    expect(wrapper.find('.result-preview-table').exists()).toBe(true)
+    expect(wrapper.findAll('.result-preview-table tbody tr').length).toBeGreaterThan(0)
+
+    // User can explicitly expand the 7-Stage Pipeline on demand to inspect all 7 stages
+    await wrapper.find('.workflow-toggle-btn').trigger('click')
     await flushPromises()
 
     expect(wrapper.text()).toContain('Agent Workflow Pipeline')
@@ -154,18 +164,12 @@ describe('Agents Evaluation Workbench — Sessions & 7-Stage NL2SQL Workflow', (
     expect(wrapper.find('#stage-sql_validation').exists()).toBe(true)
     expect(wrapper.find('#stage-dry_run').exists()).toBe(true)
     expect(wrapper.findAll('.stage-body')).toHaveLength(0)
-    expect(wrapper.find('.log-list').exists()).toBe(false)
-    expect(wrapper.find('.preview-table').exists()).toBe(false)
 
-    // Expanding Stage 7 (Dry Run) reveals the preview table with realistic mock rows
-    await wrapper.find('#stage-dry_run .stage-head').trigger('click')
+    // Clicking again collapses the 7-Stage Pipeline while keeping the Dry Run result visible
+    await wrapper.find('.workflow-toggle-btn').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.preview-table').exists()).toBe(true)
-
-    // Clicking again collapses Stage 7
-    await wrapper.find('#stage-dry_run .stage-head').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('.preview-table').exists()).toBe(false)
+    expect(wrapper.find('.trace-stages').exists()).toBe(false)
+    expect(wrapper.find('.result-preview-table').exists()).toBe(true)
 
     // Multi-turn UX: Turn 1 renders as a conversation turn with user bubble, assistant reply,
     // follow-up suggestions, and follow-up mode on the bottom composer
@@ -176,7 +180,7 @@ describe('Agents Evaluation Workbench — Sessions & 7-Stage NL2SQL Workflow', (
     const followUpChips = wrapper.findAll('.followup-chip')
     expect(followUpChips.length).toBeGreaterThan(0)
 
-    // Clicking a follow-up suggestion appends Turn 2 while keeping Turn 1 visible in the thread
+    // Clicking a follow-up suggestion appends Turn 2 with collapsed pipeline & immediate Dry Run result
     await followUpChips[0].trigger('click')
     await new Promise((r) => setTimeout(r, 2600))
     await flushPromises()
@@ -187,14 +191,85 @@ describe('Agents Evaluation Workbench — Sessions & 7-Stage NL2SQL Workflow', (
     expect(turns[1].find('.user-bubble').text()).toContain('Turn 2')
     expect(turns[1].find('.followup-pill').exists()).toBe(true)
     expect(turns[1].find('.turn-context-banner').exists()).toBe(true)
-
-    // Earlier Turn 1 workflow auto-collapses while Turn 2 is expanded; user can re-expand Turn 1 inline
     expect(turns[0].find('.trace-stages').exists()).toBe(false)
-    expect(turns[1].find('.trace-stages').exists()).toBe(true)
+    expect(turns[1].find('.trace-stages').exists()).toBe(false)
+    expect(turns[1].find('.result-preview-table').exists()).toBe(true)
+
+    // User can expand Turn 1 pipeline inline without affecting Turn 2
     await turns[0].find('.workflow-toggle-btn').trigger('click')
     await flushPromises()
     expect(turns[0].find('.trace-stages').exists()).toBe(true)
-    expect(turns[1].find('.trace-stages').exists()).toBe(true)
+    expect(turns[1].find('.trace-stages').exists()).toBe(false)
+
+    wrapper.unmount()
+  }, 15000)
+
+  it('shows follow-up clarification prompts for ambiguous questions, resolves on follow-up, and surfaces error cards for blocked/invalid queries', async () => {
+    const wrapper = mount(AgentsView, {
+      global: {
+        stubs: {
+          Teleport: true,
+        },
+      },
+    })
+    await flushPromises()
+    await new Promise((r) => setTimeout(r, 220))
+    await flushPromises()
+
+    // Create a Draft session on the default workspace (AML Compliance)
+    await wrapper.find('.new-session-btn').trigger('click')
+    await new Promise((r) => setTimeout(r, 120))
+    await flushPromises()
+    const draftOpt = wrapper.findAll('.version-opt').find((o) => o.text().includes('Draft'))
+    await draftOpt!.trigger('click')
+    await wrapper.find('.modal-body').trigger('submit')
+    await new Promise((r) => setTimeout(r, 100))
+    await flushPromises()
+
+    // Turn 1: Ambiguous question triggers Follow-Up Clarification panel (Stage Pipeline collapsed)
+    const clarifyPreset = wrapper
+      .findAll('.sample-chip')
+      .find((c) => c.text().includes('Needs Clarification'))
+    expect(clarifyPreset).toBeDefined()
+    await clarifyPreset!.trigger('click')
+    await new Promise((r) => setTimeout(r, 1200))
+    await flushPromises()
+
+    let turns = wrapper.findAll('.conv-turn')
+    expect(turns).toHaveLength(1)
+    expect(turns[0].find('.trace-stages').exists()).toBe(false)
+    expect(turns[0].find('.result-panel--clarify').exists()).toBe(true)
+    expect(turns[0].find('.status-pill').text()).toContain('Needs Follow-Up')
+    const replyButtons = turns[0].findAll('.clarify-reply-btn')
+    expect(replyButtons.length).toBeGreaterThan(0)
+
+    // Turn 2: Clicking a clarification follow-up reply executes cleanly and shows Dry Run result
+    await replyButtons[0].trigger('click')
+    await new Promise((r) => setTimeout(r, 2600))
+    await flushPromises()
+
+    turns = wrapper.findAll('.conv-turn')
+    expect(turns).toHaveLength(2)
+    expect(turns[1].find('.trace-stages').exists()).toBe(false)
+    expect(turns[1].find('.turn-context-banner').text()).toContain('Resolved clarification from Turn 1')
+    expect(turns[1].find('.result-panel--success').exists()).toBe(true)
+    expect(turns[1].find('.result-preview-table').exists()).toBe(true)
+
+    // Turn 3: Guardrail-blocked query surfaces clear error card directly (Stage Pipeline still collapsed)
+    await wrapper
+      .find('.composer-input')
+      .setValue(
+        'Export customer full names, raw passport ID numbers, and bank account numbers for all SAR filings',
+      )
+    await wrapper.find('.composer').trigger('submit')
+    await new Promise((r) => setTimeout(r, 2200))
+    await flushPromises()
+
+    turns = wrapper.findAll('.conv-turn')
+    expect(turns).toHaveLength(3)
+    expect(turns[2].find('.trace-stages').exists()).toBe(false)
+    expect(turns[2].find('.result-panel--error').exists()).toBe(true)
+    expect(turns[2].find('.result-panel--error').text()).toContain('Security Guardrail')
 
     wrapper.unmount()
   }, 15000)

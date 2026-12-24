@@ -705,7 +705,9 @@ function formatCellValue(colName: string, val: unknown): string {
               ? `EXECUTED · ${dryRun.returnedRows} ROWS`
               : dryRun.status === 'skipped_guardrail'
                 ? 'SKIPPED — GUARDRAIL BLOCKED'
-                : 'SKIPPED'
+                : dryRun.status === 'skipped_clarification'
+                  ? 'SKIPPED — AWAITING FOLLOW-UP'
+                  : 'SKIPPED'
           }}
         </span>
       </header>

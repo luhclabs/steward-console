@@ -120,7 +120,7 @@ watch(
         </header>
 
         <div class="history-list">
-          <!-- Working Draft entry to jump back to Draft & Modeling Chat -->
+          <!-- Working Draft entry to jump back to Draft & Top-down refine -->
           <article class="ver-card ver-card--draft" @click="emit('openDraft')">
             <div class="ver-card__top">
               <div class="ver-badges">

@@ -150,6 +150,7 @@ export const sandboxQueryAnalysisSchema = z.object({
     'entity_lookup',
     'follow_up_refinement',
     'mutation_attempt',
+    'clarification_needed',
   ]),
   extractedEntities: z.array(z.string()).default([]),
   extractedMetrics: z.array(z.string()).default([]),
@@ -201,7 +202,13 @@ export const sandboxLoopIterationSchema = z.object({
 export type SandboxLoopIteration = z.infer<typeof sandboxLoopIterationSchema>
 
 export const sandboxDryRunSchema = z.object({
-  status: z.enum(['executed', 'skipped_guardrail', 'skipped_validation', 'not_configured']),
+  status: z.enum([
+    'executed',
+    'skipped_guardrail',
+    'skipped_validation',
+    'skipped_clarification',
+    'not_configured',
+  ]),
   engine: z.string().default('PostgreSQL 16 (Read-Only Sandbox)'),
   executionTimeMs: z.number().nonnegative().default(0),
   estimatedCost: z.number().nonnegative().default(0),
@@ -227,6 +234,13 @@ export const sandboxProcessLogEntrySchema = z.object({
 })
 export type SandboxProcessLogEntry = z.infer<typeof sandboxProcessLogEntrySchema>
 
+export const sandboxClarificationSchema = z.object({
+  reason: z.string(),
+  questions: z.array(z.string()).default([]),
+  suggestedReplies: z.array(z.string()).default([]),
+})
+export type SandboxClarification = z.infer<typeof sandboxClarificationSchema>
+
 export const sandboxWorkflowTraceSchema = z.object({
   stages: z.array(sandboxWorkflowStageSchema),
   queryAnalysis: sandboxQueryAnalysisSchema,
@@ -237,6 +251,8 @@ export const sandboxWorkflowTraceSchema = z.object({
   dryRun: sandboxDryRunSchema,
   processLogs: z.array(sandboxProcessLogEntrySchema).default([]),
   totalDurationMs: z.number().nonnegative().default(0),
+  clarification: sandboxClarificationSchema.nullable().optional(),
+  errorMessage: z.string().nullable().optional(),
 })
 export type SandboxWorkflowTrace = z.infer<typeof sandboxWorkflowTraceSchema>
 

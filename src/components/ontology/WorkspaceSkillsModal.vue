@@ -244,7 +244,7 @@ function handleSave(): void {
             <p class="eyebrow"><BookOpen :size="12" /> Workspace Skills · {{ workspaceName }}</p>
             <h2>Modeling Skills</h2>
             <p class="modal-sub">
-              Enabled skills are automatically loaded into Schema Inferring, Cluster Draft, and Modeling Chat turns
+              Enabled skills are automatically loaded into Schema Inferring, Cluster Draft, and Top-down refine turns
               (prompt + DataAgent context).
             </p>
           </div>

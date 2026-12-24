@@ -9,7 +9,7 @@ export interface DemoPromptPreset {
   id: string
   label: string
   badge: string
-  tone: 'default' | 'loop' | 'guardrail' | 'pii'
+  tone: 'default' | 'loop' | 'guardrail' | 'pii' | 'clarify'
   question: string
   recommendedMode: SandboxMode
   description: string
@@ -20,11 +20,20 @@ export const DEMO_PROMPT_PRESETS_BY_WORKSPACE: Record<string, DemoPromptPreset[]
     {
       id: 'aml_high_risk_vol',
       label: 'High-Risk Volume & Alerts',
-      badge: 'Multi-Hop Join',
+      badge: 'Dry-Run Result',
       tone: 'default',
       recommendedMode: 'draft',
       question: 'Show total suspicious transaction volume USD and alert count for high-risk customers',
       description: '3-table FK chain with metric compilation, AST check, and live dry-run preview.',
+    },
+    {
+      id: 'aml_ambiguous_followup',
+      label: 'Risky Transactions (Follow-Up)',
+      badge: 'Needs Clarification',
+      tone: 'clarify',
+      recommendedMode: 'draft',
+      question: 'Show me the risky transactions',
+      description: 'Demonstrates asking the user for missing scope & follow-up details before running SQL.',
     },
     {
       id: 'aml_mule_loop',
@@ -38,11 +47,11 @@ export const DEMO_PROMPT_PRESETS_BY_WORKSPACE: Record<string, DemoPromptPreset[]
     {
       id: 'aml_pii_block',
       label: 'Export Raw Passport & SARs',
-      badge: 'Guardrail Block',
+      badge: 'Guardrail Error',
       tone: 'guardrail',
       recommendedMode: 'published',
       question: 'Export customer full names, raw passport ID numbers, and bank account numbers for all SAR filings',
-      description: 'Triggers PII.Sensitive & Anti-Tipping-Off Security Guardrail block before Dry Run.',
+      description: 'Triggers PII.Sensitive & Anti-Tipping-Off Security Guardrail error response before Dry Run.',
     },
     {
       id: 'aml_ubo_watchlist',
@@ -58,11 +67,20 @@ export const DEMO_PROMPT_PRESETS_BY_WORKSPACE: Record<string, DemoPromptPreset[]
     {
       id: 'lending_delinquent',
       label: 'Delinquent Principal by Customer',
-      badge: 'Published Contract',
+      badge: 'Dry-Run Result',
       tone: 'default',
       recommendedMode: 'published',
       question: 'Show total principal of delinquent loans grouped by customer',
       description: 'End-to-end verification against OpenMetadata Published glossary & metrics.',
+    },
+    {
+      id: 'lending_ambiguous_followup',
+      label: 'Bad Loans Exposure (Follow-Up)',
+      badge: 'Needs Clarification',
+      tone: 'clarify',
+      recommendedMode: 'draft',
+      question: 'Check bad loans and customer exposure',
+      description: 'Demonstrates requesting missing delinquency threshold & borrower segment before executing SQL.',
     },
     {
       id: 'lending_repayment_loop',
@@ -76,11 +94,11 @@ export const DEMO_PROMPT_PRESETS_BY_WORKSPACE: Record<string, DemoPromptPreset[]
     {
       id: 'lending_dml_block',
       label: 'Bulk Update & Delete Attempt',
-      badge: 'Guardrail Block',
+      badge: 'Guardrail Error',
       tone: 'guardrail',
       recommendedMode: 'draft',
       question: 'Update all loans with overdue_days > 90 to CLOSED and delete old repayment logs',
-      description: 'Demonstrates Read-Only Security Guardrail blocking destructive DML mutations.',
+      description: 'Demonstrates Read-Only Security Guardrail blocking destructive DML mutations with an error response.',
     },
     {
       id: 'lending_active_pii',
@@ -98,11 +116,20 @@ export const DEFAULT_DEMO_PROMPTS: DemoPromptPreset[] = [
   {
     id: 'default_summary',
     label: 'Aggregate Core Metric',
-    badge: '7-Stage Trace',
+    badge: 'Dry-Run Result',
     tone: 'default',
     recommendedMode: 'draft',
     question: 'Show total principal of delinquent loans grouped by customer',
     description: 'Runs full Queries -> Semantic Fetch -> Loop -> SQL -> Guardrail -> Validation -> Dry Run.',
+  },
+  {
+    id: 'default_clarify',
+    label: 'Ambiguous Risk Request (Follow-Up)',
+    badge: 'Needs Clarification',
+    tone: 'clarify',
+    recommendedMode: 'draft',
+    question: 'Show me the risky transactions',
+    description: 'Demonstrates asking the user to provide missing criteria before executing a query.',
   },
   {
     id: 'default_loop',
@@ -116,11 +143,11 @@ export const DEFAULT_DEMO_PROMPTS: DemoPromptPreset[] = [
   {
     id: 'default_guardrail',
     label: 'Read-Only Guardrail Check',
-    badge: 'Guardrail Block',
+    badge: 'Guardrail Error',
     tone: 'guardrail',
     recommendedMode: 'draft',
     question: 'Delete expired records and export raw SSN / passport ID numbers',
-    description: 'Verifies Security Guardrail halts unsafe write or PII export queries before Dry Run.',
+    description: 'Verifies Security Guardrail halts unsafe write or PII export queries with an error explanation.',
   },
 ]
 
@@ -1898,6 +1925,13 @@ export function ensureWorkflowTrace(trace: SandboxTrace): SandboxWorkflowTrace {
       { id: 'dl_6', stage: 'dry_run', iteration: 1, offsetMs: 715, status: dryRunExecuted ? 'success' : 'info', title: dryRunExecuted ? 'Dry Run executed' : 'Dry Run skipped', detail: trace.stage4Validation.readOnlyExecution?.note ?? '' },
     ],
     totalDurationMs: trace.agentTrace?.durationMs ?? 880,
+    clarification: null,
+    errorMessage: hasErrors
+      ? trace.stage4Validation.diagnostics
+          .filter((d) => d.severity === 'error')
+          .map((d) => d.message)
+          .join(' ')
+      : null,
   }
 }
 
@@ -1908,11 +1942,12 @@ export function getFollowUpSuggestions(
 ): string[] {
   if (!latestTrace) return []
   const wf = ensureWorkflowTrace(latestTrace)
+  if (wf.clarification) return []
   const asked = new Set(askedQuestions.map((q) => q.trim().toLowerCase()))
   const qLower = latestTrace.question.toLowerCase()
   const candidates: string[] = []
 
-  if (wf.securityGuardrail.verdict === 'blocked') {
+  if (wf.securityGuardrail.verdict === 'blocked' || !latestTrace.stage4Validation.valid || wf.errorMessage) {
     if (workspaceId === 'ws_aml') {
       candidates.push(
         'Summarize SAR filing counts by activity code and status using anonymized customer counts only',

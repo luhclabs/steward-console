@@ -456,7 +456,7 @@ function handleJumpToIssue(issue: ValidationIssue): void {
             @click="showCopilot = !showCopilot"
           >
             <Bot :size="13" />
-            Modeling Chat
+            Top-down refine
           </button>
 
           <button
@@ -588,6 +588,7 @@ function handleJumpToIssue(issue: ValidationIssue): void {
       <CatalogScopeModal
         v-if="showCatalogPicker"
         :selected-tables="workspace.selectedTables"
+        :primary-domain-fqn="workspace.primaryDomainFqn"
         :saving="ontologyStore.saving"
         :mode="catalogPickerMode"
         @close="showCatalogPicker = false"

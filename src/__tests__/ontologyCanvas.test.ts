@@ -207,9 +207,9 @@ describe('ModelingCanvas', () => {
     expect(headerControlsText).not.toContain('Skills')
     expect(headerControlsText).not.toContain('Versions')
     expect(headerControlsText).not.toContain('Schema Inferring')
-    expect(headerControlsText).toContain('Modeling Chat')
+    expect(headerControlsText).toContain('Top-down refine')
 
-    // Clicking the Versions icon toggles Versions view, hides top header controls, closes Modeling Chat, and shows the version's Canvas snapshot
+    // Clicking the Versions icon toggles Versions view, hides top header controls, closes Top-down refine, and shows the version's Canvas snapshot
     expect(wrapper.find('.copilot-panel').exists()).toBe(true)
     await titleIconButtons[2].trigger('click')
     await flushPromises()
@@ -245,7 +245,7 @@ describe('ModelingCanvas', () => {
     expect(wrapper.find('.snapshot-inspector').exists()).toBe(true)
     expect(wrapper.find('.snapshot-inspector').text()).toContain('Customer')
 
-    // Clicking "Continue in Draft" returns to Draft Canvas and re-opens Modeling Chat
+    // Clicking "Continue in Draft" returns to Draft Canvas and re-opens Top-down refine
     await wrapper.find('.open-draft-btn').trigger('click')
     await flushPromises()
     expect(wrapper.find('.studio-workspace').classes()).toContain('layout--canvas')

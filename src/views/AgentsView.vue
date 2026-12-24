@@ -4,10 +4,12 @@ import {
   AlertCircle,
   Bot,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
   CornerDownRight,
+  HelpCircle,
   Layers,
   Loader2,
   MessageSquare,
@@ -15,6 +17,8 @@ import {
   Plus,
   RotateCcw,
   Send,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
@@ -36,6 +40,7 @@ import { useOntologyStore } from '@/stores/ontology'
 import type {
   RecalledElement,
   ResolvedBindingSummary,
+  SandboxClarification,
   SandboxDryRun,
   SandboxLoopIteration,
   SandboxMode,
@@ -91,6 +96,9 @@ interface ConversationTurnItem {
   guardrail: SandboxSecurityGuardrail | null
   validation: SqlValidationResult | null
   dryRun: SandboxDryRun | null
+  clarification: SandboxClarification | null
+  errorMessage: string | null
+  outcome: 'live' | 'success' | 'clarification' | 'error'
   totalDurationMs: number
   assistantSummary: string
   statusBadge: { label: string; cls: string }
@@ -161,18 +169,67 @@ function formatTurnTime(iso: string | null): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
+function formatCellValue(colName: string, val: unknown): string {
+  if (val === null || val === undefined) return '—'
+  if (typeof val === 'boolean') return val ? 'TRUE' : 'FALSE'
+  if (typeof val === 'number') {
+    const lower = colName.toLowerCase()
+    if (
+      lower.includes('usd') ||
+      lower.includes('principal') ||
+      lower.includes('amount') ||
+      lower.includes('paid') ||
+      lower.includes('volume')
+    ) {
+      return `$${val.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
+    }
+    if (lower.includes('pct') || lower.includes('rate')) return `${val}%`
+    return val.toLocaleString('en-US')
+  }
+  return String(val)
+}
+
+function resolveTurnOutcome(
+  isLive: boolean,
+  clarification: SandboxClarification | null,
+  guardrail: SandboxSecurityGuardrail | null,
+  validation: SqlValidationResult | null,
+  dryRun: SandboxDryRun | null,
+  errorMessage: string | null,
+): 'live' | 'success' | 'clarification' | 'error' {
+  if (isLive) return 'live'
+  if (clarification) return 'clarification'
+  if (
+    guardrail?.verdict === 'blocked' ||
+    Boolean(errorMessage) ||
+    (validation && !validation.valid) ||
+    dryRun?.status !== 'executed'
+  ) {
+    return 'error'
+  }
+  return 'success'
+}
+
 function traceStatusBadge(
   guardrail: SandboxSecurityGuardrail | null,
   validation: SqlValidationResult | null,
   iterations: SandboxLoopIteration[],
+  clarification: SandboxClarification | null,
+  errorMessage: string | null,
   isLive: boolean,
   isReplay: boolean,
 ): { label: string; cls: string } {
   if (isLive) {
     return { label: isReplay ? 'Replaying…' : 'Running…', cls: 'status-pill--live' }
   }
+  if (clarification) {
+    return { label: 'Needs Follow-Up', cls: 'status-pill--clarify' }
+  }
   if (guardrail?.verdict === 'blocked') {
     return { label: 'Blocked', cls: 'status-pill--err' }
+  }
+  if (errorMessage || (validation && !validation.valid)) {
+    return { label: 'Error', cls: 'status-pill--err' }
   }
   if (guardrail?.verdict === 'masked' && validation?.valid) {
     return { label: 'PII Masked', cls: 'status-pill--warn' }
@@ -193,6 +250,8 @@ function buildAssistantSummary(
   validation: SqlValidationResult | null,
   dryRun: SandboxDryRun | null,
   iterations: SandboxLoopIteration[],
+  clarification: SandboxClarification | null,
+  errorMessage: string | null,
   isLive: boolean,
 ): string {
   if (isLive) {
@@ -202,12 +261,18 @@ function buildAssistantSummary(
     }
     return 'Running 7-stage NL2SQL verification workflow…'
   }
+  if (clarification) {
+    return clarification.reason
+  }
   if (guardrail?.verdict === 'blocked') {
     return (
       guardrail.blockedReason ||
       trace?.agentTrace?.assistantSummary ||
       'Security Guardrail halted execution to protect data governance policies.'
     )
+  }
+  if (errorMessage) {
+    return errorMessage
   }
   if (dryRun?.status === 'executed') {
     const base =
@@ -221,7 +286,7 @@ function buildAssistantSummary(
   if (validation && !validation.valid) {
     return (
       trace?.agentTrace?.assistantSummary ||
-      `SQL Validation reported ${validation.diagnostics.length} diagnostic(s). Inspect the pipeline below for details.`
+      `SQL Validation reported ${validation.diagnostics.length} diagnostic(s). Review the error details below or expand the Stage Pipeline.`
     )
   }
   return trace?.agentTrace?.assistantSummary || 'Completed NL2SQL workflow verification.'
@@ -257,6 +322,9 @@ function buildTurnFromLive(
     guardrail: live.guardrail,
     validation: live.validation,
     dryRun: live.dryRun,
+    clarification: null,
+    errorMessage: null,
+    outcome: 'live',
     totalDurationMs,
     assistantSummary: buildAssistantSummary(
       sourceTrace,
@@ -265,12 +333,16 @@ function buildTurnFromLive(
       live.validation,
       live.dryRun,
       live.loopIterations,
+      null,
+      null,
       true,
     ),
     statusBadge: traceStatusBadge(
       live.guardrail,
       live.validation,
       live.loopIterations,
+      null,
+      null,
       true,
       live.isReplay,
     ),
@@ -291,6 +363,8 @@ const conversationTurns = computed<ConversationTurnItem[]>(() => {
       return buildTurnFromLive(live, turnNumber, isLatest, trace)
     }
     const wf = ensureWorkflowTrace(trace)
+    const clarification = wf.clarification ?? null
+    const errorMessage = wf.errorMessage ?? null
     return {
       key: trace.id,
       turnNumber,
@@ -314,6 +388,16 @@ const conversationTurns = computed<ConversationTurnItem[]>(() => {
       guardrail: wf.securityGuardrail,
       validation: trace.stage4Validation,
       dryRun: wf.dryRun,
+      clarification,
+      errorMessage,
+      outcome: resolveTurnOutcome(
+        false,
+        clarification,
+        wf.securityGuardrail,
+        trace.stage4Validation,
+        wf.dryRun,
+        errorMessage,
+      ),
       totalDurationMs: wf.totalDurationMs,
       assistantSummary: buildAssistantSummary(
         trace,
@@ -322,12 +406,16 @@ const conversationTurns = computed<ConversationTurnItem[]>(() => {
         trace.stage4Validation,
         wf.dryRun,
         wf.loopIterations,
+        clarification,
+        errorMessage,
         false,
       ),
       statusBadge: traceStatusBadge(
         wf.securityGuardrail,
         trace.stage4Validation,
         wf.loopIterations,
+        clarification,
+        errorMessage,
         false,
         false,
       ),
@@ -370,10 +458,9 @@ const composerPlaceholder = computed(() => {
 })
 
 function isTurnWorkflowExpanded(turn: ConversationTurnItem): boolean {
-  if (turn.isLive) return true
   const explicit = expandedWorkflowTurns.value[turn.key]
   if (explicit !== undefined) return explicit
-  return turn.isLatest
+  return false
 }
 
 function toggleTurnWorkflow(turn: ConversationTurnItem): void {
@@ -397,10 +484,6 @@ async function scrollThreadToBottom(smooth = true): Promise<void> {
 
 function jumpToTurn(trace: SandboxTrace): void {
   focusedTurnKey.value = trace.id
-  expandedWorkflowTurns.value = {
-    ...expandedWorkflowTurns.value,
-    [trace.id]: true,
-  }
   void nextTick(() => {
     const el = document.getElementById(`conv-turn-${trace.id}`)
     el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -676,10 +759,6 @@ async function runQuery(overrideQuestion?: string, overrideMode?: SandboxMode): 
     if (completed) {
       await loadSessions(targetSessionId)
       focusedTurnKey.value = completed.id
-      expandedWorkflowTurns.value = {
-        ...expandedWorkflowTurns.value,
-        [completed.id]: true,
-      }
       void scrollThreadToBottom(true)
     }
   } catch (err) {
@@ -782,8 +861,14 @@ function sessionStatusBadge(session: SandboxSession): { label: string; cls: stri
   if (session.traces.length === 0) return { label: 'New', cls: 'status-pill--neutral' }
   const latest = session.traces[session.traces.length - 1]
   const wf = ensureWorkflowTrace(latest)
+  if (wf.clarification) {
+    return { label: 'Needs Follow-Up', cls: 'status-pill--clarify' }
+  }
   if (wf.securityGuardrail.verdict === 'blocked') {
     return { label: 'Blocked', cls: 'status-pill--err' }
+  }
+  if (wf.errorMessage || !latest.stage4Validation.valid) {
+    return { label: 'Error', cls: 'status-pill--err' }
   }
   if (wf.loopIterations.length > 1 && latest.stage4Validation.valid) {
     return { label: 'Auto-Repaired', cls: 'status-pill--warn' }
@@ -948,11 +1033,13 @@ onBeforeUnmount(() => {
                   <span
                     class="turn-dot"
                     :class="
-                      ensureWorkflowTrace(tr).securityGuardrail.verdict === 'blocked'
-                        ? 'is-blocked'
-                        : tr.stage4Validation.valid
-                          ? 'is-ok'
-                          : 'is-err'
+                      ensureWorkflowTrace(tr).clarification
+                        ? 'is-clarify'
+                        : ensureWorkflowTrace(tr).securityGuardrail.verdict === 'blocked'
+                          ? 'is-blocked'
+                          : tr.stage4Validation.valid
+                            ? 'is-ok'
+                            : 'is-err'
                     "
                   />
                   Turn {{ idx + 1 }}
@@ -1046,7 +1133,164 @@ onBeforeUnmount(() => {
                     {{ turn.assistantSummary }}
                   </p>
 
-                  <!-- Compact Summary Metrics & Workflow Trace Toggle -->
+                  <!-- Final Outcome Panel (Always visible even when Stage Pipeline is collapsed) -->
+                  <div
+                    v-if="turn.outcome === 'success' && turn.dryRun"
+                    class="result-panel result-panel--success"
+                  >
+                    <div class="result-panel__head">
+                      <div class="result-panel__title">
+                        <CheckCircle2 :size="14" class="result-icon--ok" />
+                        <strong>Execution Result · Dry Run</strong>
+                        <span class="result-meta-chip">
+                          {{ turn.dryRun.returnedRows }}
+                          {{ turn.dryRun.returnedRows === 1 ? 'row' : 'rows' }}
+                        </span>
+                        <span class="result-meta-chip">{{ turn.dryRun.executionTimeMs }}ms</span>
+                        <span class="result-meta-chip result-meta-chip--engine">
+                          {{ turn.dryRun.engine }}
+                        </span>
+                      </div>
+                      <span
+                        v-if="turn.dryRun.maskedColumns.length > 0"
+                        class="result-masked-pill"
+                      >
+                        <ShieldCheck :size="12" />
+                        PII Masked: {{ turn.dryRun.maskedColumns.join(', ') }}
+                      </span>
+                    </div>
+
+                    <div v-if="turn.dryRun.previewRows.length > 0" class="result-table-wrap">
+                      <table class="preview-table result-preview-table">
+                        <thead>
+                          <tr>
+                            <th v-for="col in turn.dryRun.columns" :key="col">{{ col }}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="(row, rIdx) in turn.dryRun.previewRows" :key="rIdx">
+                            <td v-for="col in turn.dryRun.columns" :key="col">
+                              {{ formatCellValue(col, row[col]) }}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    <p v-else class="result-empty-rows">
+                      Query executed cleanly with 0 rows returned.
+                    </p>
+
+                    <p v-if="turn.dryRun.note" class="result-panel__note">
+                      {{ turn.dryRun.note }}
+                    </p>
+                  </div>
+
+                  <div
+                    v-else-if="turn.outcome === 'clarification' && turn.clarification"
+                    class="result-panel result-panel--clarify"
+                  >
+                    <div class="result-panel__head">
+                      <div class="result-panel__title">
+                        <HelpCircle :size="14" class="result-icon--clarify" />
+                        <strong>More Information Needed — Please Follow Up</strong>
+                      </div>
+                    </div>
+
+                    <ul
+                      v-if="turn.clarification.questions.length > 0"
+                      class="clarify-questions"
+                    >
+                      <li v-for="(q, idx) in turn.clarification.questions" :key="idx">
+                        {{ q }}
+                      </li>
+                    </ul>
+
+                    <div
+                      v-if="turn.clarification.suggestedReplies.length > 0"
+                      class="clarify-replies"
+                    >
+                      <span class="clarify-replies__label">
+                        Choose a follow-up option or type your clarification below:
+                      </span>
+                      <div class="clarify-replies__list">
+                        <button
+                          v-for="reply in turn.clarification.suggestedReplies"
+                          :key="reply"
+                          type="button"
+                          class="clarify-reply-btn"
+                          :disabled="running"
+                          @click="runFollowUp(reply)"
+                        >
+                          <CornerDownRight :size="12" />
+                          <span>{{ reply }}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    v-else-if="turn.outcome === 'error'"
+                    class="result-panel result-panel--error"
+                    role="alert"
+                  >
+                    <div class="result-panel__head">
+                      <div class="result-panel__title">
+                        <component
+                          :is="turn.guardrail?.verdict === 'blocked' ? ShieldAlert : AlertCircle"
+                          :size="14"
+                          class="result-icon--err"
+                        />
+                        <strong>
+                          {{
+                            turn.guardrail?.verdict === 'blocked'
+                              ? 'Execution Blocked by Security Guardrail'
+                              : 'Execution Error — Unable to Complete Query'
+                          }}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <p class="result-error-msg">
+                      {{
+                        turn.guardrail?.blockedReason ||
+                        turn.errorMessage ||
+                        turn.dryRun?.note ||
+                        'The query could not be executed. Please refine your request or inspect the Stage Pipeline for details.'
+                      }}
+                    </p>
+
+                    <ul
+                      v-if="
+                        turn.guardrail?.verdict === 'blocked' &&
+                        turn.guardrail.rules.some((r) => r.status === 'blocked')
+                      "
+                      class="result-error-list"
+                    >
+                      <li
+                        v-for="rule in turn.guardrail.rules.filter((r) => r.status === 'blocked')"
+                        :key="rule.id"
+                      >
+                        <strong>{{ rule.ruleName }}:</strong> {{ rule.detail }}
+                      </li>
+                    </ul>
+                    <ul
+                      v-else-if="turn.validation && turn.validation.diagnostics.length > 0"
+                      class="result-error-list"
+                    >
+                      <li v-for="(diag, idx) in turn.validation.diagnostics" :key="idx">
+                        <strong>{{ diag.code }}:</strong> {{ diag.message }}
+                        <span v-if="diag.suggestion" class="result-error-suggestion">
+                          — {{ diag.suggestion }}
+                        </span>
+                      </li>
+                    </ul>
+
+                    <p class="result-error-followup-hint">
+                      Follow up below with a revised request, or pick one of the safe alternatives.
+                    </p>
+                  </div>
+
+                  <!-- Compact Summary Metrics & Workflow Trace Toggle (Collapsed by default) -->
                   <div class="assistant-toolbar">
                     <button
                       type="button"
@@ -1059,7 +1303,11 @@ onBeforeUnmount(() => {
                         :size="13"
                       />
                       <span>
-                        {{ isTurnWorkflowExpanded(turn) ? 'Hide 7-Stage Pipeline' : 'Inspect 7-Stage Pipeline' }}
+                        {{
+                          isTurnWorkflowExpanded(turn)
+                            ? 'Hide 7-Stage Pipeline'
+                            : 'Inspect 7-Stage Pipeline'
+                        }}
                       </span>
                       <span class="mini-stage-dots" aria-hidden="true">
                         <span
@@ -1581,6 +1829,10 @@ onBeforeUnmount(() => {
   background: var(--success);
 }
 
+.turn-dot.is-clarify {
+  background: #f59e0b;
+}
+
 .turn-dot.is-blocked,
 .turn-dot.is-err {
   background: var(--danger);
@@ -1804,6 +2056,221 @@ onBeforeUnmount(() => {
 .assistant-summary.is-live {
   color: var(--accent-strong);
   font-weight: 600;
+}
+
+/* Final Outcome Panels (Dry-Run Result / Clarification / Error) */
+.result-panel {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.result-panel--success {
+  border-color: #bbf7d0;
+  background: linear-gradient(180deg, rgba(240, 253, 244, 0.72) 0%, #ffffff 68%);
+}
+
+.result-panel--clarify {
+  border-color: #fde68a;
+  background: linear-gradient(180deg, rgba(255, 251, 235, 0.85) 0%, #ffffff 78%);
+}
+
+.result-panel--error {
+  border-color: #fecaca;
+  background: linear-gradient(180deg, rgba(254, 242, 242, 0.85) 0%, #ffffff 78%);
+}
+
+.result-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.result-panel__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.result-icon--ok {
+  color: var(--success);
+  flex-shrink: 0;
+}
+
+.result-icon--clarify {
+  color: #d97706;
+  flex-shrink: 0;
+}
+
+.result-icon--err {
+  color: var(--danger);
+  flex-shrink: 0;
+}
+
+.result-meta-chip {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 650;
+  font-family: var(--font-mono);
+}
+
+.result-meta-chip--engine {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.result-masked-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: #ecfeff;
+  border: 1px solid #a5f3fc;
+  color: #0e7490;
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.result-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.result-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.result-preview-table th {
+  text-align: left;
+  padding: 7px 10px;
+  background: var(--surface-soft);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.result-preview-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.result-preview-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.result-preview-table tbody tr:hover td {
+  background: #f8faff;
+}
+
+.result-empty-rows {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.result-panel__note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.clarify-questions {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.clarify-replies {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed #fde68a;
+}
+
+.clarify-replies__label {
+  font-size: 11px;
+  font-weight: 650;
+  color: #92400e;
+}
+
+.clarify-replies__list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.clarify-reply-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 6px 11px;
+  border: 1px solid #fcd34d;
+  border-radius: 9px;
+  background: #fff;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.clarify-reply-btn:hover:not(:disabled) {
+  background: #fef3c7;
+  border-color: #f59e0b;
+}
+
+.result-error-msg {
+  font-size: 12.5px;
+  color: #991b1b;
+  line-height: 1.5;
+}
+
+.result-error-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.result-error-suggestion {
+  color: var(--text-muted);
+}
+
+.result-error-followup-hint {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
 }
 
 .assistant-toolbar {
@@ -2093,6 +2560,11 @@ onBeforeUnmount(() => {
   color: #0e7490;
 }
 
+.sample-chip--clarify .chip-badge {
+  background: #fef3c7;
+  color: #92400e;
+}
+
 .mode-pill {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
@@ -2128,6 +2600,11 @@ onBeforeUnmount(() => {
 .status-pill--warn {
   background: #fef3c7;
   color: #b45309;
+}
+
+.status-pill--clarify {
+  background: #fef3c7;
+  color: #92400e;
 }
 
 .status-pill--err {

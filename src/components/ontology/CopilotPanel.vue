@@ -397,12 +397,12 @@ function submitMessage(): void {
 </script>
 
 <template>
-  <aside class="copilot-panel panel" aria-label="Modeling Chat">
+  <aside class="copilot-panel panel" aria-label="Top-down refine">
     <header class="copilot-head">
       <div class="copilot-head__title">
         <span class="copilot-icon"><Bot :size="15" /></span>
         <div>
-          <h3>Modeling Chat</h3>
+          <h3>Top-down refine</h3>
           <p class="copilot-sub">Synced with live Draft &amp; canvas diffs</p>
         </div>
       </div>
@@ -456,7 +456,7 @@ function submitMessage(): void {
       <div v-if="!session || session.messages.length === 0" class="copilot-empty">
         <Sparkles :size="20" class="copilot-empty__icon" />
         <p>
-          Ask Modeling Chat to refine your Ontology, discover FK &amp; M:N bridge Links, resolve
+          Ask Top-down refine to refine your Ontology, discover FK &amp; M:N bridge Links, resolve
           join/filter ambiguities with multiple-choice cards, or cluster &gt;25 OpenMetadata tables.
         </p>
       </div>
@@ -469,7 +469,7 @@ function submitMessage(): void {
       >
         <div class="msg-head">
           <component :is="msg.role === 'user' ? User : Bot" :size="12" />
-          <span>{{ msg.role === 'user' ? 'You' : 'Modeling Chat' }}</span>
+          <span>{{ msg.role === 'user' ? 'You' : 'Top-down refine' }}</span>
           <span
             v-if="msg.role === 'user' && hasMessageEkb(msg)"
             class="msg-source-badge"
@@ -611,7 +611,7 @@ function submitMessage(): void {
       <div v-if="loading" class="msg msg--assistant msg--streaming">
         <div class="msg-head">
           <Bot :size="12" />
-          <span>Modeling Chat</span>
+          <span>Top-down refine</span>
           <Loader2 :size="11" class="spin" />
         </div>
 
@@ -643,7 +643,7 @@ function submitMessage(): void {
     </div>
 
     <!-- Context-aware quick action chips -->
-    <div class="quick-actions" aria-label="Modeling Chat quick actions">
+    <div class="quick-actions" aria-label="Top-down refine quick actions">
       <button
         v-for="qa in quickActions"
         :key="qa.id"
@@ -736,7 +736,7 @@ function submitMessage(): void {
           :placeholder="
             hasEkbSelected
               ? 'Describe what to search in EKB & model…'
-              : 'Instruct Modeling Chat (type @ for EKB)…'
+              : 'Instruct Top-down refine (type @ for EKB)…'
           "
           :disabled="loading"
           :aria-expanded="Boolean(mention)"

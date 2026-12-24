@@ -14,17 +14,19 @@ describe('Console shell navigation and live health status', () => {
     vi.restoreAllMocks()
   })
 
-  it('exposes only Ontologies, Agents, and OpenMetadata routes (no Task Templates or MCP Servers)', () => {
+  it('exposes Ontologies, Agents (/agents), and OpenMetadata routes (no Task Templates or MCP Servers)', () => {
     const routeNames = router.getRoutes().map((r) => r.name).filter(Boolean)
     const routePaths = router.getRoutes().map((r) => r.path)
 
+    expect(routePaths).toContain('/agents')
+    expect(routeNames).toContain('task')
     expect(routeNames).not.toContain('task-templates')
     expect(routeNames).not.toContain('mcp-servers')
     expect(routePaths).not.toContain('/task-templates')
     expect(routePaths).not.toContain('/mcp-servers')
   })
 
-  it('renders only the 3 Studio nav links and live connected status when backend is healthy', async () => {
+  it('hides Ask Data from top navigation while keeping /agents directly accessible', async () => {
     vi.spyOn(studioApi, 'getHealth').mockResolvedValue({
       status: 'ok',
       service: 'steward-console-api',
@@ -61,7 +63,13 @@ describe('Console shell navigation and live health status', () => {
     })
 
     const navLabels = wrapper.findAll('.topnav__item').map((el) => el.text().trim())
-    expect(navLabels).toEqual(['Ontologies', 'Ask Data', 'OpenMetadata'])
+    expect(navLabels).toEqual(['Ontologies', 'OpenMetadata'])
+    expect(navLabels).not.toContain('Ask Data')
+
+    // Direct navigation to /agents should not mark Ontologies or OpenMetadata as active
+    await testRouter.push('/agents')
+    await flushPromises()
+    expect(wrapper.findAll('.topnav__item.is-active')).toHaveLength(0)
 
     const statusButton = wrapper.find('.topbar__status')
     expect(statusButton.classes()).toContain('is-connected')

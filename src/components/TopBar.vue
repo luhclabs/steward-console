@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { Bot, Loader2, Plug, RotateCw, ShieldCheck, Users } from 'lucide-vue-next'
+import { Loader2, Plug, RotateCw, ShieldCheck, Users } from 'lucide-vue-next'
 import { useHealthStore } from '@/stores/health'
 
 const route = useRoute()
@@ -13,12 +13,6 @@ const navItems = computed(() => [
     label: 'Ontologies',
     to: '/ontologies',
     icon: Users,
-  },
-  {
-    key: 'agents',
-    label: 'Ask Data',
-    to: '/agents',
-    icon: Bot,
   },
   {
     key: 'openmetadata',

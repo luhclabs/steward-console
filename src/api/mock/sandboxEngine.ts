@@ -5,6 +5,7 @@ import {
   type OntologyWorkspaceDetail,
   type RecalledElement,
   type ResolvedBindingSummary,
+  type SandboxClarification,
   type SandboxDryRun,
   type SandboxGuardrailRule,
   type SandboxLoopIteration,
@@ -168,23 +169,313 @@ export interface BuildMockTraceOptions {
   nextId: (prefix: string) => string
 }
 
+function isAmbiguousQuestion(question: string): boolean {
+  const normalized = question.trim().toLowerCase()
+  return (
+    /^(show|list|get|check|find|analyze|give)\s+(me\s+)?(the\s+)?(risky|suspicious|bad|flagged)\s+(transactions?|loans?|activity|customers?|alerts?|records?)(\s+and\s+customer\s+exposure)?[.?!]*$/i.test(
+      normalized,
+    ) ||
+    /^(show|give)\s+(me\s+)?(the\s+)?(report|summary|numbers|metrics|data)[.?!]*$/i.test(normalized)
+  )
+}
+
+function isOutOfScopeDomainQuestion(question: string): boolean {
+  return /\b(crypto|cryptocurrency|bitcoin|nft|payroll|employee bonus|weather|inventory|shipment|sku|marketing campaign)\b/i.test(
+    question,
+  )
+}
+
+function buildClarificationForWorkspace(
+  ws: OntologyWorkspaceDetail,
+  activeModel: OntologyDraft,
+  question: string,
+): SandboxClarification {
+  if (ws.id === 'ws_aml') {
+    return {
+      reason: `Your request "${question}" is too broad across multiple AML risk definitions in this ontology. Please clarify which criteria to apply before I generate and dry-run SQL:`,
+      questions: [
+        'Which risk definition should be used — high-risk customers with open AML alerts, SWIFT wire transfers over $10,000 to FATF high-risk jurisdictions, or shared-device mule rings?',
+        'How should the output be grouped (by customer, by counterparty country, or by shared device)?',
+      ],
+      suggestedReplies: [
+        'Show total suspicious transaction volume USD and alert count for high-risk customers',
+        'Narrow down to SWIFT wire transfers over $10,000 into FATF high-risk jurisdictions',
+        'Find shared devices used by 3 or more customers linked to open AML alerts and total wire volume',
+      ],
+    }
+  }
+  if (ws.id === 'ws_lending') {
+    return {
+      reason: `Your request "${question}" does not specify the delinquency rule or borrower segment. Please provide a quick follow-up so I can compile an accurate query:`,
+      questions: [
+        'Which delinquency definition should be applied — delinquent loans (overdue_days > 30) or overdue installments on active SME loans?',
+        'Do you want total principal grouped by customer, or scheduled vs. paid collection amounts?',
+      ],
+      suggestedReplies: [
+        'Show total principal of delinquent loans grouped by customer',
+        'Compare scheduled vs paid amounts for overdue installments on active SME loans',
+        'List all active loans with borrower full name, segment, and principal amount over $50,000',
+      ],
+    }
+  }
+  const objNames = activeModel.objects.slice(0, 4).map((o) => o.displayName)
+  return {
+    reason: `Your request "${question}" needs more specificity before SQL generation. Please clarify the target entity, metric, and filter scope:`,
+    questions: [
+      `Which entity should be the primary focus (${objNames.join(', ') || 'workspace entities'})?`,
+      'What time range, threshold, or status filter should be applied?',
+    ],
+    suggestedReplies: [
+      'Show total principal of delinquent loans grouped by customer',
+      'Compare overdue installments and active balance grouped by customer segment with retry check',
+    ],
+  }
+}
+
 export function buildRichMockSandboxTrace(opts: BuildMockTraceOptions): SandboxTrace {
   const { ws, activeModel, retrievalSource, input, catalogTableByFqn, previousTracesInSession, nextId } = opts
   const sourceTag: 'studio_draft' | 'openmetadata_api' =
     input.mode === 'published' ? 'openmetadata_api' : 'studio_draft'
   const qLower = input.question.toLowerCase()
+  const prevTrace =
+    previousTracesInSession.length > 0
+      ? previousTracesInSession[previousTracesInSession.length - 1]
+      : null
+  const resolvingPriorClarification = Boolean(prevTrace?.workflow?.clarification)
+
+  // 0a. Ambiguous / under-specified question -> pause and ask user to follow up with more information
+  if (!input.overrideSqlForValidation && isAmbiguousQuestion(input.question)) {
+    const clarification = buildClarificationForWorkspace(ws, activeModel, input.question)
+    const candidateObjects = activeModel.objects.slice(0, 3)
+    const recalledElements: RecalledElement[] = [
+      ...candidateObjects.map((o, idx) => ({
+        kind: 'object' as const,
+        name: o.displayName,
+        apiName: o.apiName,
+        score: Number((0.76 - idx * 0.05).toFixed(2)),
+        source: sourceTag,
+        summary: o.binding?.primaryTableFqn || o.description,
+      })),
+      ...activeModel.businessFilters.slice(0, 2).map((f) => ({
+        kind: 'businessFilter' as const,
+        name: f.displayName,
+        apiName: f.apiName,
+        score: 0.72,
+        source: sourceTag,
+        summary: f.whereSql,
+      })),
+    ]
+
+    return sandboxTraceSchema.parse({
+      id: nextId('sbx'),
+      workspaceId: ws.id,
+      sessionId: input.sessionId,
+      mode: input.mode,
+      question: input.question,
+      retrievalSource,
+      stage1Recalled: recalledElements,
+      stage2Bindings: {
+        tables: [],
+        joinPaths: [],
+        wherePredicates: [],
+        metricExpressions: [],
+      },
+      stage3Sql: '',
+      stage3Generator: 'dataagent_nl2sql',
+      stage4Validation: {
+        valid: true,
+        astParsed: false,
+        referencedTables: [],
+        referencedColumns: [],
+        piiSafeSamplesChecked: [],
+        diagnostics: [],
+      },
+      agentTrace: {
+        threadId: `sandbox-${ws.id}`,
+        runId: nextId('run'),
+        toolCalls: [
+          { id: nextId('tc'), kind: 'tool', name: 'parse_query_intent', status: 'completed', summary: 'Detected ambiguous risk scope and missing filter parameters' },
+          { id: nextId('tc'), kind: 'tool', name: 'semantic_fetch_ontology', status: 'completed', summary: `Matched ${recalledElements.length} candidate ontology definitions requiring disambiguation` },
+        ],
+        assistantSummary: clarification.reason,
+        durationMs: 310,
+      },
+      workflow: {
+        stages: [
+          { id: 'queries', label: 'Queries', status: 'warning', durationMs: 95, summary: 'Ambiguous scope — follow-up needed', attempt: 1 },
+          { id: 'semantic_fetch', label: 'Semantic Fetch', status: 'completed', durationMs: 215, summary: `${recalledElements.length} candidate definitions found`, attempt: 1 },
+          { id: 'loop', label: 'Loop', status: 'skipped', durationMs: 0, summary: 'Paused pending user clarification', attempt: 1 },
+          { id: 'generate_sql', label: 'Generate SQL', status: 'skipped', durationMs: 0, summary: 'Awaiting follow-up scope', attempt: 1 },
+          { id: 'security_guardrail', label: 'Security Guardrail', status: 'skipped', durationMs: 0, summary: 'Skipped until SQL is generated', attempt: 1 },
+          { id: 'sql_validation', label: 'SQL Validation', status: 'skipped', durationMs: 0, summary: 'Skipped until SQL is generated', attempt: 1 },
+          { id: 'dry_run', label: 'Dry Run', status: 'skipped', durationMs: 0, summary: 'Awaiting user follow-up', attempt: 1 },
+        ],
+        queryAnalysis: {
+          normalizedQuery: input.question,
+          intent: 'clarification_needed',
+          extractedEntities: candidateObjects.map((o) => o.displayName),
+          extractedMetrics: [],
+          extractedFilters: [],
+          timeScope: null,
+          followUpContext: null,
+          complexity: 'low',
+        },
+        loopIterations: [],
+        maxIterations: 3,
+        sqlDialect: 'PostgreSQL',
+        securityGuardrail: {
+          verdict: 'passed',
+          riskScore: 0,
+          policyProfile:
+            ws.id === 'ws_aml'
+              ? 'AML Compliance Read-Only & PII Guard v2.4'
+              : 'Enterprise Read-Only & PII Guard v2.1',
+          blockedReason: null,
+          rewrittenSql: null,
+          rules: [],
+        },
+        dryRun: {
+          status: 'skipped_clarification',
+          engine: 'PostgreSQL 16 (Read-Only Sandbox)',
+          executionTimeMs: 0,
+          estimatedCost: 0,
+          scannedRows: 0,
+          rowLimit: 100,
+          returnedRows: 0,
+          explainSteps: [],
+          maskedColumns: [],
+          columns: [],
+          previewRows: [],
+          note: 'Execution paused until the user clarifies the requested scope.',
+        },
+        processLogs: [
+          { id: nextId('log'), stage: 'queries', iteration: 1, offsetMs: 0, status: 'warning', title: 'Detected under-specified request', detail: 'Multiple risk definitions and time windows could match this question.' },
+          { id: nextId('log'), stage: 'semantic_fetch', iteration: 1, offsetMs: 95, status: 'info', title: `Found ${recalledElements.length} candidate ontology elements`, detail: 'Paused before SQL synthesis to request user clarification.' },
+          { id: nextId('log'), stage: 'dry_run', iteration: 1, offsetMs: 310, status: 'info', title: 'Awaiting user follow-up', detail: 'Presented clarifying questions and quick follow-up options.' },
+        ],
+        totalDurationMs: 310,
+        clarification,
+        errorMessage: null,
+      },
+      createdAt: new Date().toISOString(),
+    })
+  }
+
+  // 0b. Clearly out-of-scope domain question -> return explicit schema/entity error
+  if (!input.overrideSqlForValidation && isOutOfScopeDomainQuestion(input.question)) {
+    const availableObjects = activeModel.objects.map((o) => o.displayName).join(', ')
+    const errMsg = `No matching entities or metrics were found in the "${ws.name}" ontology for "${input.question}". Available entities in this workspace are: ${availableObjects || 'none yet'}. Please rephrase your question using these domain concepts or add the required tables to the workspace catalog scope.`
+
+    return sandboxTraceSchema.parse({
+      id: nextId('sbx'),
+      workspaceId: ws.id,
+      sessionId: input.sessionId,
+      mode: input.mode,
+      question: input.question,
+      retrievalSource,
+      stage1Recalled: [],
+      stage2Bindings: {
+        tables: [],
+        joinPaths: [],
+        wherePredicates: [],
+        metricExpressions: [],
+      },
+      stage3Sql: '',
+      stage3Generator: 'dataagent_nl2sql',
+      stage4Validation: {
+        valid: false,
+        astParsed: false,
+        referencedTables: [],
+        referencedColumns: [],
+        piiSafeSamplesChecked: [],
+        diagnostics: [
+          {
+            severity: 'error',
+            code: 'UNKNOWN_TABLE',
+            message: `Requested concepts could not be mapped to any bound physical table in workspace "${ws.name}".`,
+            suggestion: `Ask about ${availableObjects || 'bound workspace objects'}, or add the missing tables in OpenMetadata Catalog Scope.`,
+          },
+        ],
+      },
+      agentTrace: {
+        threadId: `sandbox-${ws.id}`,
+        runId: nextId('run'),
+        toolCalls: [
+          { id: nextId('tc'), kind: 'tool', name: 'semantic_fetch_ontology', status: 'error', summary: '0 ontology objects matched the requested domain concepts' },
+        ],
+        assistantSummary: errMsg,
+        durationMs: 280,
+      },
+      workflow: {
+        stages: [
+          { id: 'queries', label: 'Queries', status: 'completed', durationMs: 80, summary: 'Parsed question entities', attempt: 1 },
+          { id: 'semantic_fetch', label: 'Semantic Fetch', status: 'failed', durationMs: 200, summary: '0 matching ontology entities', attempt: 1 },
+          { id: 'loop', label: 'Loop', status: 'skipped', durationMs: 0, summary: 'Halted — unmapped schema', attempt: 1 },
+          { id: 'generate_sql', label: 'Generate SQL', status: 'skipped', durationMs: 0, summary: 'No bound tables available', attempt: 1 },
+          { id: 'security_guardrail', label: 'Security Guardrail', status: 'skipped', durationMs: 0, summary: 'Skipped', attempt: 1 },
+          { id: 'sql_validation', label: 'SQL Validation', status: 'failed', durationMs: 0, summary: 'UNKNOWN_TABLE diagnostic', attempt: 1 },
+          { id: 'dry_run', label: 'Dry Run', status: 'skipped', durationMs: 0, summary: 'Skipped — schema error', attempt: 1 },
+        ],
+        queryAnalysis: {
+          normalizedQuery: input.question,
+          intent: 'entity_lookup',
+          extractedEntities: [],
+          extractedMetrics: [],
+          extractedFilters: [],
+          timeScope: null,
+          followUpContext: null,
+          complexity: 'low',
+        },
+        loopIterations: [],
+        maxIterations: 3,
+        sqlDialect: 'PostgreSQL',
+        securityGuardrail: {
+          verdict: 'passed',
+          riskScore: 0,
+          policyProfile:
+            ws.id === 'ws_aml'
+              ? 'AML Compliance Read-Only & PII Guard v2.4'
+              : 'Enterprise Read-Only & PII Guard v2.1',
+          blockedReason: null,
+          rewrittenSql: null,
+          rules: [],
+        },
+        dryRun: {
+          status: 'skipped_validation',
+          engine: 'PostgreSQL 16 (Read-Only Sandbox)',
+          executionTimeMs: 0,
+          estimatedCost: 0,
+          scannedRows: 0,
+          rowLimit: 100,
+          returnedRows: 0,
+          explainSteps: [],
+          maskedColumns: [],
+          columns: [],
+          previewRows: [],
+          note: 'Dry Run skipped because the requested concepts do not exist in the active ontology.',
+        },
+        processLogs: [
+          { id: nextId('log'), stage: 'queries', iteration: 1, offsetMs: 0, status: 'info', title: 'Parsed natural-language query', detail: input.question },
+          { id: nextId('log'), stage: 'semantic_fetch', iteration: 1, offsetMs: 80, status: 'blocked', title: 'No matching ontology entities found', detail: errMsg },
+        ],
+        totalDurationMs: 280,
+        clarification: null,
+        errorMessage: errMsg,
+      },
+      createdAt: new Date().toISOString(),
+    })
+  }
 
   // 1. Check if this matches one of our rich handcrafted demo presets (and no overrideSqlForValidation)
   if (!input.overrideSqlForValidation) {
     const seedMatch = findMatchingSeedTemplate(ws.id, input.question)
     if (seedMatch) {
-      if (
-        previousTracesInSession.length > 0 &&
-        seedMatch.workflow &&
-        !seedMatch.workflow.queryAnalysis.followUpContext
-      ) {
-        const prev = previousTracesInSession[previousTracesInSession.length - 1]
-        seedMatch.workflow.queryAnalysis.followUpContext = `Continuing session context from Turn ${previousTracesInSession.length} ("${prev.question.slice(0, 64)}")`
+      if (previousTracesInSession.length > 0 && seedMatch.workflow) {
+        if (resolvingPriorClarification && prevTrace) {
+          seedMatch.workflow.queryAnalysis.followUpContext = `Resolved clarification from Turn ${previousTracesInSession.length} ("${prevTrace.question.slice(0, 64)}")`
+        } else if (!seedMatch.workflow.queryAnalysis.followUpContext && prevTrace) {
+          seedMatch.workflow.queryAnalysis.followUpContext = `Continuing session context from Turn ${previousTracesInSession.length} ("${prevTrace.question.slice(0, 64)}")`
+        }
       }
       return sandboxTraceSchema.parse({
         ...seedMatch,
@@ -740,7 +1031,9 @@ export function buildRichMockSandboxTrace(opts: BuildMockTraceOptions): SandboxT
   const hasErrors = diagnostics.some((d) => d.severity === 'error')
   const followUpContext =
     previousTracesInSession.length > 0
-      ? `Continuing session context from Turn ${previousTracesInSession.length} ("${previousTracesInSession[previousTracesInSession.length - 1].question.slice(0, 64)}")`
+      ? resolvingPriorClarification && prevTrace
+        ? `Resolved clarification from Turn ${previousTracesInSession.length} ("${prevTrace.question.slice(0, 64)}")`
+        : `Continuing session context from Turn ${previousTracesInSession.length} ("${previousTracesInSession[previousTracesInSession.length - 1].question.slice(0, 64)}")`
       : null
 
   const queryAnalysis: SandboxQueryAnalysis = {
@@ -1175,6 +1468,15 @@ export async function streamTraceWorkflowEvents(
   const stSql = wf.stages.find((s) => s.id === 'generate_sql')!
   const stGuard = wf.stages.find((s) => s.id === 'security_guardrail')!
   const stVal = wf.stages.find((s) => s.id === 'sql_validation')!
+
+  if (wf.loopIterations.length === 0) {
+    onEvent({ type: 'stage_update', stage: stLoop })
+    onEvent({ type: 'stage_update', stage: stSql })
+    onEvent({ type: 'stage_update', stage: stGuard })
+    onEvent({ type: 'guardrail_evaluated', guardrail: wf.securityGuardrail, attempt: 1 })
+    onEvent({ type: 'sql_validated', validation: trace.stage4Validation, attempt: 1 })
+    onEvent({ type: 'stage_update', stage: stVal })
+  }
 
   for (const iter of wf.loopIterations) {
     const isRetry = iter.iteration > 1
