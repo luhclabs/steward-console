@@ -65,11 +65,16 @@ describe('Console shell navigation and live health status', () => {
     const navLabels = wrapper.findAll('.topnav__item').map((el) => el.text().trim())
     expect(navLabels).toEqual(['Ontologies', 'OpenMetadata'])
     expect(navLabels).not.toContain('Ask Data')
+    expect(wrapper.find('.brand-name').text()).toBe('Steward Console')
+    expect(wrapper.find('.brand-sub').text()).toBe('Ontology Modeling Studio')
 
-    // Direct navigation to /agents should not mark Ontologies or OpenMetadata as active
+    // On /agents, hide Ontologies and OpenMetadata nav links and switch branding to Ask Data
     await testRouter.push('/agents')
     await flushPromises()
-    expect(wrapper.findAll('.topnav__item.is-active')).toHaveLength(0)
+    expect(wrapper.find('.topnav').exists()).toBe(false)
+    expect(wrapper.findAll('.topnav__item')).toHaveLength(0)
+    expect(wrapper.find('.brand-name').text()).toBe('Ask Data')
+    expect(wrapper.find('.brand-sub').text()).toBe('Conversational Data Analytics')
 
     const statusButton = wrapper.find('.topbar__status')
     expect(statusButton.classes()).toContain('is-connected')

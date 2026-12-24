@@ -54,8 +54,11 @@ const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
 })
 
-router.afterEach(() => {
-  document.title = 'Steward Console · Ontology Modeling Studio'
+router.afterEach((to) => {
+  document.title =
+    to.name === 'task'
+      ? 'Ask Data · Conversational Data Analytics'
+      : 'Steward Console · Ontology Modeling Studio'
 })
 
 export default router

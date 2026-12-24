@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { Loader2, Plug, RotateCw, ShieldCheck, Users } from 'lucide-vue-next'
+import { Loader2, Plug, RotateCw, ShieldCheck, Sparkles, Users } from 'lucide-vue-next'
 import { useHealthStore } from '@/stores/health'
 
 const route = useRoute()
 const healthStore = useHealthStore()
+
+const isAskDataPage = computed(() => route.name === 'task')
+
+const brandTitle = computed(() => (isAskDataPage.value ? 'Ask Data' : 'Steward Console'))
+const brandSubtitle = computed(() =>
+  isAskDataPage.value ? 'Conversational Data Analytics' : 'Ontology Modeling Studio',
+)
 
 const navItems = computed(() => [
   {
@@ -43,15 +50,16 @@ function retryHealthCheck(): void {
   <header class="topbar">
     <div class="topbar__brand">
       <span class="brand-mark" aria-hidden="true">
-        <ShieldCheck :size="19" :stroke-width="2.2" />
+        <Sparkles v-if="isAskDataPage" :size="19" :stroke-width="2.2" />
+        <ShieldCheck v-else :size="19" :stroke-width="2.2" />
       </span>
       <span class="brand-copy">
-        <span class="brand-name">Steward Console</span>
-        <span class="brand-sub">Ontology Modeling Studio</span>
+        <span class="brand-name">{{ brandTitle }}</span>
+        <span class="brand-sub">{{ brandSubtitle }}</span>
       </span>
     </div>
 
-    <nav class="topnav" aria-label="Primary">
+    <nav v-if="!isAskDataPage" class="topnav" aria-label="Primary">
       <RouterLink
         v-for="item in navItems"
         :key="item.key"
